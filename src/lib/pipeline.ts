@@ -167,7 +167,7 @@ export async function runPublish(id: number) {
     if (!r.accepted) applyPublishResult(id, r);
   } catch (e: any) {
     // A gateway timeout means n8n is most likely still working: wait for its callback (the worker blocks it after 20 min).
-    if (/b(502|504)b|timed? ?out|abort/i.test(e.message)) log(id, 'system', 'Publishing is taking a while; waiting for n8n');
+    if (/\b(502|504)\b|timed? ?out|abort/i.test(e.message)) log(id, 'system', 'Publishing is taking a while; waiting for n8n');
     else block(id, 'system', `Publishing failed: ${e.message}`);
   }
 }
