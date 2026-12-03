@@ -167,7 +167,7 @@ export async function runPublish(id: number) {
     if (!r.accepted) applyPublishResult(id, r);
   } catch (e: any) {
     // A gateway timeout means n8n is most likely still working: wait for its callback (the worker blocks it after 20 min).
-    if (/(502|504)|timed? ?out|abort/i.test(e.message)) log(id, 'system', 'Publishing is taking a while; waiting for n8n');
+    if (/b(502|504)b|timed? ?out|abort/i.test(e.message)) log(id, 'system', 'Publishing is taking a while; waiting for n8n');
     else block(id, 'system', `Publishing failed: ${e.message}`);
   }
 }
@@ -183,8 +183,7 @@ export function applyPublishResult(id: number, r: any) {
     if (!x.edd_product_id) problems.push(`${s}: ${x.message || x.error || 'no product id returned'}`);
     else if (x.warnings?.length) problems.push(`${s}: ${x.warnings.join('; ')}`);
   }
-  const extra: any = { publish_note: problems.join('
-') };
+  const extra: any = { publish_note: problems.join('\n') };
   if (res.memoja?.edd_product_id) Object.assign(extra, { memoja_id: String(res.memoja.edd_product_id), memoja_url: res.memoja.product_url || '' });
   if (res.plotos?.edd_product_id) Object.assign(extra, { plotos_id: String(res.plotos.edd_product_id), plotos_url: res.plotos.product_url || '' });
   const failed = sites.filter((s) => !res[s]?.edd_product_id);
@@ -194,9 +193,7 @@ export function applyPublishResult(id: number, r: any) {
     return;
   }
   setStatus(id, 'published', 'system', { ...extra, blocker: '' }, problems.length ? `with warnings: ${problems.join(' | ')}` : '');
-  notify('admin', `🚀 Published: ${p.name}${problems.length ? `
-⚠️ ${problems.join('
-')}` : ''}`, id);
+  notify('admin', `🚀 Published: ${p.name}${problems.length ? `\n⚠️ ${problems.join('\n')}` : ''}`, id);
 }
 
 // Finds product folders on Google Drive (also ones uploaded by hand) and marks those products uploaded.
