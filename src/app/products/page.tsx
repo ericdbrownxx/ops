@@ -27,7 +27,8 @@ export default function Products() {
     setTab(s ? (TABS.some(([k]) => k === s) ? s : s) : 'active');
   }, []);
   useEffect(() => { const t = setTimeout(() => setQs(text), 250); return () => clearTimeout(t); }, [text]);
-  const status = tab === 'active' ? ACTIVE : tab || '';
+  // A search looks through every product, whatever tab is open.
+  const status = qs.trim() ? '' : tab === 'active' ? ACTIVE : tab || '';
   const [sel, setSel] = useState<number[]>([]);
   const [busy, setBusy] = useState(false);
   const { data, reload } = useLoad<any>(tab === null ? null : `/api/products?status=${status}&q=${encodeURIComponent(qs)}`, [status, qs]);

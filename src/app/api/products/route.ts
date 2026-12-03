@@ -10,7 +10,10 @@ export const GET = handle(async (req) => {
   const st = (sp.get('status') || '').split(',').filter(Boolean);
   if (st.length) { where.push(`status IN (${st.map(() => '?').join(',')})`); args.push(...st); }
   const text = (sp.get('q') || '').trim();
-  if (text) { where.push('(name LIKE ? OR category LIKE ?)'); args.push(`%${text}%`, `%${text}%`); }
+  // Every word must appear (in any order), so extra spaces or punctuation copied from a sheet don't matter.
+  for (const w of text.toLowerCase().split(/[^\p{L}\p{N}]+/u).filter(Boolean).slice(0, 12)) {
+    where.push('(lower(name) LIKE ? OR lower(category) LIKE ?)'); args.push(`%${w}%`, `%${w}%`);
+  }
   const limit = Math.min(1000, Number(sp.get('limit')) || 300);
   const rows = q.all(
     `SELECT * FROM products ${where.length ? 'WHERE ' + where.join(' AND ') : ''} ORDER BY updated_at DESC LIMIT ?`, ...args, limit,
