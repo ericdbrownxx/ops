@@ -6,3 +6,4 @@ data
 next-env.d.ts
 agent/agent.json
 agent/agent.log*
+agent/pending-moves.json

@@ -9,7 +9,7 @@ import os from 'node:os';
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 
-const VERSION = '1.0.0';
+const VERSION = '1.1.0';
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const cfg = JSON.parse(fs.readFileSync(path.join(HERE, 'agent.json'), 'utf8'));
 const APP = String(cfg.app || '').replace(/\/$/, '');
@@ -71,7 +71,7 @@ function walk(dir, exclude = new Set()) {
   let bytes = 0, files = 0;
   for (const e of fs.readdirSync(dir, { withFileTypes: true })) {
     const p = path.join(dir, e.name);
-    if (e.isDirectory()) { const r = walk(p); bytes += r.bytes; files += r.files; }
+    if (e.isDirectory()) { const r = walk(p, exclude); bytes += r.bytes; files += r.files; }
     else if (!exclude.has(p)) { bytes += fs.statSync(p).size; files++; }
   }
   return { bytes, files };
@@ -97,16 +97,22 @@ async function upload(root, job) {
   log(`Upload: ${job.name}`);
   if (!fs.existsSync(local)) return fail(`Folder not found on the PC: ${local}`);
 
-  // Thumbnail / proof image at the top of the folder: sent to the dashboard and kept out of the Drive upload.
-  const exclude = new Set(), excludeArgs = [];
-  for (const e of fs.readdirSync(local, { withFileTypes: true })) {
-    if (!e.isFile() || !IMG.test(e.name)) continue;
-    const n = norm(e.name), full = path.join(local, e.name);
-    const kind = n.includes('proof') ? 'proof' : (n === norm(job.localName) || n === norm(job.name) || n === 'thumbnail' || n === 'thumb') ? 'thumb' : null;
-    if (!kind) continue;
-    exclude.add(full);
-    excludeArgs.push('--exclude', '/' + globEscape(e.name));
-    if ((kind === 'proof' && job.needProof) || (kind === 'thumb' && job.needThumb)) await sendImage(job.id, kind, full).catch((x) => log(`  image upload failed: ${x.message}`));
+  // Thumbnail / proof image at the top of the folder or one folder down (unzipped folders are often nested):
+  // sent to the dashboard and kept out of the Drive upload.
+  const exclude = new Set(), excludeArgs = [], sent = new Set();
+  const dirs = [['', local], ...fs.readdirSync(local, { withFileTypes: true }).filter((e) => e.isDirectory()).map((e) => [e.name + '/', path.join(local, e.name)])];
+  for (const [rel, dir] of dirs) {
+    for (const e of fs.readdirSync(dir, { withFileTypes: true })) {
+      if (!e.isFile() || !IMG.test(e.name)) continue;
+      const n = norm(e.name), full = path.join(dir, e.name);
+      const kind = n.includes('proof') ? 'proof' : (n === norm(job.localName) || n === norm(job.name) || n === 'thumbnail' || n === 'thumb') ? 'thumb' : null;
+      if (!kind) continue;
+      exclude.add(full);
+      excludeArgs.push('--exclude', '/' + globEscape(rel + e.name));
+      if (sent.has(kind)) continue;
+      sent.add(kind);
+      if ((kind === 'proof' && job.needProof) || (kind === 'thumb' && job.needThumb)) await sendImage(job.id, kind, full).catch((x) => log(`  image upload failed: ${x.message}`));
+    }
   }
   const size = walk(local, exclude);
   if (!size.files) return fail(`The folder is empty: ${local}`);
@@ -141,16 +147,35 @@ async function upload(root, job) {
   await call('/api/agent/done', { id: job.id, ok: true, folderId: id, bytes: remote.bytes, files: remote.count });
   log(`  done: ${remote.count} files on Drive (folder ${id})`);
 
-  // Move to Uploaded (kept until you delete it by hand).
-  try {
-    fs.mkdirSync(path.join(root, 'Uploaded'), { recursive: true });
-    let to = path.join(root, 'Uploaded', job.localName);
-    if (fs.existsSync(to)) to += ` (${new Date().toISOString().slice(0, 16).replace(/[:T]/g, '-')})`;
-    fs.renameSync(local, to);
-    log(`  moved to ${to}`);
-  } catch (e) {
-    log(`  could not move the folder (a file may be open): ${e.message}`);
+  moveLater(root, job.localName);
+}
+
+// Move to Uploaded (kept until you delete it by hand). If Windows blocks it (folder open in Explorer), retry on every poll.
+const PENDING = path.join(HERE, 'pending-moves.json');
+const pending = () => { try { return JSON.parse(fs.readFileSync(PENDING, 'utf8')); } catch { return []; } };
+function moveLater(root, name) {
+  const list = pending();
+  if (!list.includes(name)) list.push(name);
+  fs.writeFileSync(PENDING, JSON.stringify(list));
+  movePending(root);
+}
+function movePending(root) {
+  const left = [];
+  for (const name of pending()) {
+    const from = path.join(root, 'Cleaning', name);
+    if (!fs.existsSync(from)) continue;
+    try {
+      fs.mkdirSync(path.join(root, 'Uploaded'), { recursive: true });
+      let to = path.join(root, 'Uploaded', name);
+      if (fs.existsSync(to)) to += ` (${new Date().toISOString().slice(0, 16).replace(/[:T]/g, '-')})`;
+      fs.renameSync(from, to);
+      log(`Moved to ${to}`);
+    } catch (e) {
+      left.push(name);
+      if (!movePending.warned?.has(name)) { (movePending.warned ||= new Set()).add(name); log(`Could not move "${name}" yet (close it in File Explorer); will keep trying: ${e.message}`); }
+    }
   }
+  fs.writeFileSync(PENDING, JSON.stringify(left));
 }
 
 async function tick() {
@@ -159,6 +184,7 @@ async function tick() {
   try {
     const r = await call('/api/agent/poll', { version: VERSION, host: os.hostname(), busy: false });
     const root = cfg.root || r.root;
+    movePending(root);
     for (const f of r.folders || []) {
       const p = path.join(root, 'Cleaning', f);
       if (!fs.existsSync(p)) { fs.mkdirSync(p, { recursive: true }); log(`Created ${p}`); }

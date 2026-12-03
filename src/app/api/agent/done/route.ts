@@ -12,7 +12,7 @@ export const POST = handle(async (req) => {
   if (b.ok && b.folderId) {
     const gb = Number(b.bytes) / 1e9;
     const extra: any = { drive_folder_id: String(b.folderId), drive_url: `https://drive.google.com/drive/folders/${b.folderId}`, up_bytes: Number(b.bytes) || 0, up_total: Number(b.bytes) || 0, up_error: '' };
-    if (!String(p.size_gb || '').trim() && gb >= 0.05) extra.size_gb = gb >= 10 ? String(Math.round(gb)) : String(Math.round(gb * 10) / 10);
+    if (!Number(p.size_gb) && gb >= 0.05) extra.size_gb = gb >= 10 ? String(Math.round(gb)) : String(Math.round(gb * 10) / 10);
     setStatus(p.id, 'uploaded', 'agent', extra, `${b.files ?? '?'} files, ${gb.toFixed(1)} GB on Drive`);
     const after = evaluate(p.id);
     if (after.status === 'uploaded') notify('va', `📁 Uploaded to Drive: ${p.name}\nStill missing something; open it to see what.`, p.id);
