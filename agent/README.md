@@ -17,8 +17,8 @@ Uploads cleaned folders from `D:\Ops\Cleaning\<name>` to the right Drive categor
 2. Put the course files in it, plus two images (at the top or one folder down):
    - a file with **proof** in its name → proof image
    - a file named like the product, or **thumb** / **thumbnail** → thumbnail
-3. That's it. Once both images are there and the folder hasn't changed for 5 minutes, the upload starts by itself (progress shows in the dashboard). To start right away, set the status to **Cleaned**.
+3. **Only when everything is fully copied**, set the product's status to **Cleaned** in the dashboard. The upload starts within a minute (progress shows in the dashboard). Nothing uploads before that.
 4. After the upload is checked, the folder moves to `D:\Ops\Uploaded`. If the folder is open in File Explorer, the move waits until it's closed.
 
-A ready folder whose name matches no product is noted in `agent.log`: rename the folder to the product name.
-Logs: `agent.log` next to the script. Change the 5-minute wait with `"readyMinutes"` in `agent.json`.
+If the folder name doesn't match the product, the upload stops with "Folder not found on the PC": rename the folder and click retry.
+Logs: `agent.log` next to the script.

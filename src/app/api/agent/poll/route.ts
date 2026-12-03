@@ -3,27 +3,12 @@ import { agentAuth } from '@/lib/agent';
 import { setStatus, safeName } from '@/lib/pipeline';
 import { category } from '@/lib/categories';
 
-const norm = (s: string) => String(s || '').toLowerCase().replace(/[^a-z0-9]+/g, '');
-
-// The agent asks what to do next. It also reports folders in Cleaning that are ready
-// (proof + thumbnail inside, unchanged for a few minutes): those products are queued for upload.
+// The agent asks what to do next: the next product marked Cleaned is handed out for upload.
 export const POST = handle(async (req) => {
   agentAuth(req);
   const b = await req.json().catch(() => ({}));
   if (b.version) setSetting('agent_version', String(b.version));
   if (b.host) setSetting('agent_host', String(b.host).slice(0, 80));
-
-  const unmatched: string[] = [];
-  if (Array.isArray(b.ready) && b.ready.length) {
-    const open = q.all("SELECT id, name, local_name, status FROM products WHERE status IN ('requested','downloading','cleaning','cleaned','uploading')");
-    for (const folder of b.ready.map(String).slice(0, 50)) {
-      const p = open.find((x) => norm(x.local_name) === norm(folder) || norm(x.name) === norm(folder));
-      if (!p) { unmatched.push(folder); continue; }
-      if (['cleaned', 'uploading'].includes(p.status)) continue;
-      setStatus(p.id, 'cleaned', 'agent', { local_name: folder, up_bytes: 0, up_total: 0, up_error: '', up_beat: null, fix_pending: 0 },
-        'folder ready in Cleaning (proof + thumbnail found): upload queued');
-    }
-  }
 
   let job: any = null;
   if (!b.busy) {
@@ -40,5 +25,5 @@ export const POST = handle(async (req) => {
       }
     }
   }
-  return json({ root: getSetting('agent_root', 'D:\Ops'), folders: [], unmatched, job });
+  return json({ root: getSetting('agent_root', 'D:\Ops'), folders: [], job });
 });

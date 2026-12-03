@@ -1,5 +1,4 @@
 // Ops upload agent: runs on the PC where products are cleaned.
-//  - watches <root>\Cleaning: a folder named like the product, holding a proof + thumbnail and no longer changing, is uploaded by itself
 //  - uploads folders marked "Cleaned" in the dashboard to their Google Drive category folder (rclone: chunked, resumable)
 //  - reports live progress, verifies the upload, then moves the folder to <root>\Uploaded\<Product Name>
 // Needs Node 18+ and rclone with a Google Drive remote. Settings in agent.json next to this file.
@@ -9,7 +8,7 @@ import os from 'node:os';
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 
-const VERSION = '1.2.0';
+const VERSION = '1.3.0';
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const cfg = JSON.parse(fs.readFileSync(path.join(HERE, 'agent.json'), 'utf8'));
 const APP = String(cfg.app || '').replace(/\/$/, '');
@@ -92,10 +91,16 @@ async function sendImage(id, kind, file) {
 let busy = false;
 
 async function upload(root, job) {
-  const local = path.join(root, 'Cleaning', job.localName);
   const fail = (error) => { log(`  FAILED: ${error}`); return call('/api/agent/done', { id: job.id, ok: false, error }); };
   log(`Upload: ${job.name}`);
-  if (!fs.existsSync(local)) return fail(`Folder not found on the PC: ${local}`);
+  // The VA names the folder; accept small differences in capitals / punctuation.
+  const base = path.join(root, 'Cleaning');
+  let local = path.join(base, job.localName);
+  if (!fs.existsSync(local) && fs.existsSync(base)) {
+    const hit = fs.readdirSync(base, { withFileTypes: true }).find((e) => e.isDirectory() && (norm(e.name) === norm(job.localName) || norm(e.name) === norm(job.name)));
+    if (hit) { local = path.join(base, hit.name); job.localName = hit.name; }
+  }
+  if (!fs.existsSync(local)) return fail(`Folder not found on the PC: ${local}. Name the folder like the product, then retry.`);
 
   // Thumbnail / proof image at the top of the folder or one folder down (unzipped folders are often nested):
   // sent to the dashboard and kept out of the Drive upload.
@@ -178,61 +183,13 @@ function movePending(root) {
   fs.writeFileSync(PENDING, JSON.stringify(left));
 }
 
-// Folders the VA puts in Cleaning start uploading by themselves once they hold a proof image and a
-// thumbnail and have not changed (size / file count) for STABLE_MS, so a copy still in progress is never uploaded.
-const STABLE_MS = (cfg.readyMinutes ?? 5) * 60000;
-const seen = new Map(); // folder -> { sig, since }
-const warnedUnmatched = new Set();
-let lastScan = 0;
-
-function hasImages(dir, name) {
-  let proof = false, thumb = false;
-  const dirs = [dir, ...fs.readdirSync(dir, { withFileTypes: true }).filter((e) => e.isDirectory()).map((e) => path.join(dir, e.name))];
-  for (const d of dirs) for (const e of fs.readdirSync(d, { withFileTypes: true })) {
-    if (!e.isFile() || !IMG.test(e.name)) continue;
-    const n = norm(e.name);
-    if (n.includes('proof')) proof = true;
-    else if (n === norm(name) || n === 'thumbnail' || n === 'thumb') thumb = true;
-  }
-  return proof && thumb;
-}
-
-function readyFolders(root) {
-  if (Date.now() - lastScan < 60000) return [];
-  lastScan = Date.now();
-  const base = path.join(root, 'Cleaning');
-  if (!fs.existsSync(base)) { fs.mkdirSync(base, { recursive: true }); return []; }
-  const waitingMove = new Set(pending());
-  const ready = [], present = new Set();
-  for (const e of fs.readdirSync(base, { withFileTypes: true })) {
-    if (!e.isDirectory() || waitingMove.has(e.name)) continue;
-    present.add(e.name);
-    try {
-      const dir = path.join(base, e.name);
-      if (!hasImages(dir, e.name)) { seen.delete(e.name); continue; }
-      const s = walk(dir), sig = `${s.files}:${s.bytes}`;
-      const prev = seen.get(e.name);
-      if (!prev || prev.sig !== sig) { seen.set(e.name, { sig, since: Date.now() }); continue; }
-      if (s.files && Date.now() - prev.since >= STABLE_MS) ready.push(e.name);
-    } catch {}
-  }
-  for (const k of seen.keys()) if (!present.has(k)) seen.delete(k);
-  return ready;
-}
-
 async function tick() {
   if (busy) return;
   busy = true;
   try {
-    const root0 = cfg.root || 'D:\\Ops';
-    const ready = readyFolders(root0);
-    const r = await call('/api/agent/poll', { version: VERSION, host: os.hostname(), busy: false, ready });
+    const r = await call('/api/agent/poll', { version: VERSION, host: os.hostname(), busy: false });
     const root = cfg.root || r.root;
     movePending(root);
-    for (const f of ready) if (!(r.unmatched || []).includes(f)) seen.delete(f);
-    for (const f of r.unmatched || []) {
-      if (!warnedUnmatched.has(f)) { warnedUnmatched.add(f); log(`"${f}" is ready but no open product has that name: rename the folder to the product name.`); }
-    }
     if (r.job) await upload(root, r.job);
   } catch (e) {
     log(`Error: ${e.message}`);
