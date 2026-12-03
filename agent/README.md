@@ -13,7 +13,12 @@ Uploads cleaned folders from `D:\Ops\Cleaning\<name>` to the right Drive categor
 
 ## How the VA uses it
 
-- The agent creates `D:\Ops\Cleaning\<product name>` when a product is requested.
-- Put the course files there. Top-level images: a file named with **proof** = proof image; a file named **thumb**/**thumbnail** or the product name = thumbnail. They go to the app, not Drive.
-- Set status to **Cleaned** in the app → the agent uploads it (progress shows in the dashboard).
-- Logs: `agent.log` next to the script.
+1. When a product is cleaned, create a folder in `D:\Ops\Cleaning` named **exactly like the product** in the dashboard (capitals and punctuation don't matter).
+2. Put the course files in it, plus two images (at the top or one folder down):
+   - a file with **proof** in its name → proof image
+   - a file named like the product, or **thumb** / **thumbnail** → thumbnail
+3. That's it. Once both images are there and the folder hasn't changed for 5 minutes, the upload starts by itself (progress shows in the dashboard). To start right away, set the status to **Cleaned**.
+4. After the upload is checked, the folder moves to `D:\Ops\Uploaded`. If the folder is open in File Explorer, the move waits until it's closed.
+
+A ready folder whose name matches no product is noted in `agent.log`: rename the folder to the product name.
+Logs: `agent.log` next to the script. Change the 5-minute wait with `"readyMinutes"` in `agent.json`.
