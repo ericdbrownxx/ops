@@ -1,0 +1,18 @@
+services:
+  ops:
+    build: .
+    image: ops:latest
+    container_name: ops
+    restart: unless-stopped
+    environment:
+      APP_URL: ${APP_URL:-https://ops.mambadgp.com}
+      SESSION_SECRET: ${SESSION_SECRET:?set SESSION_SECRET}
+      TZ: ${TZ:-UTC}
+    volumes:
+      - ops-data:/data          # SQLite database + uploaded thumbnails / proof images
+    ports:
+      - "127.0.0.1:3200:3200"   # reached through the reverse proxy only
+
+volumes:
+  ops-data:
+    name: ops-data

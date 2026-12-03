@@ -1,0 +1,9 @@
+{
+  "app": "https://ops.mambadgp.com",
+  "key": "paste the agent key from Settings here",
+  "root": "D:\\Ops",
+  "remote": "gdrive",
+  "rclone": "rclone",
+  "transfers": 4,
+  "pollSeconds": 20
+}

@@ -1,0 +1,25 @@
+import { q, json, handle } from '@/lib/db';
+import { me } from '@/lib/users';
+import { createProduct, view } from '@/lib/pipeline';
+
+// ?status=a,b  &q=text  &limit=
+export const GET = handle(async (req) => {
+  const u = await me(req);
+  const sp = new URL(req.url).searchParams;
+  const where: string[] = [], args: any[] = [];
+  const st = (sp.get('status') || '').split(',').filter(Boolean);
+  if (st.length) { where.push(`status IN (${st.map(() => '?').join(',')})`); args.push(...st); }
+  const text = (sp.get('q') || '').trim();
+  if (text) { where.push('(name LIKE ? OR category LIKE ?)'); args.push(`%${text}%`, `%${text}%`); }
+  const limit = Math.min(1000, Number(sp.get('limit')) || 300);
+  const rows = q.all(
+    `SELECT * FROM products ${where.length ? 'WHERE ' + where.join(' AND ') : ''} ORDER BY updated_at DESC LIMIT ?`, ...args, limit,
+  );
+  return json({ products: rows.map((p) => { const v = view(p, u); delete v.description; return v; }) });
+});
+
+export const POST = handle(async (req) => {
+  const u = await me(req, 'admin');
+  const id = createProduct(await req.json().catch(() => ({})), u.username);
+  return json({ id });
+});
