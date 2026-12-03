@@ -1,8 +1,8 @@
 import { NextResponse, type NextRequest } from 'next/server';
 import { readSession, SESSION_COOKIE } from './lib/auth';
 
-// /api/agent checks its own key; /api/files checks its own signature (n8n fetches images for publishing).
-const PUBLIC = [/^\/login$/, /^\/setup$/, /^\/api\/login$/, /^\/api\/setup$/, /^\/api\/agent\//, /^\/api\/files\//];
+// /api/bridge checks the bridge key (n8n callbacks); /api/agent checks its own key; /api/files checks its own signature (n8n fetches images for publishing).
+const PUBLIC = [/^\/login$/, /^\/setup$/, /^\/api\/login$/, /^\/api\/setup$/, /^\/api\/agent\//, /^\/api\/files\//, /^\/api\/bridge\//];
 
 export async function middleware(req: NextRequest) {
   const p = req.nextUrl.pathname;

@@ -156,32 +156,47 @@ export async function runPublish(id: number) {
     googleDocHtml: p.description, productImageTitle: p.name, proofImageTitle: `${p.name} proof`, seoTitle: p.meta_title || p.name, seoDescription: p.meta_desc,
   };
   try {
+    // n8n answers at once ({accepted}) and posts the result to /api/bridge/publish when done:
+    // publishing takes over a minute and the proxy in front of n8n cuts requests at ~60s.
     const r = await bridge('publish', {
+      id, callback: `${(process.env.APP_URL || 'https://ops.mambadgp.com').replace(/\/$/, '')}/api/bridge/publish`,
       sites, driveFolderId: p.drive_folder_id, product,
       thumb: { url: signedUrl(p.thumb_file), filename: `${safeName(p.name).replace(/ /g, '-')}.${p.thumb_file.split('.').pop()}`, alt: p.name },
       proof: { url: signedUrl(p.proof_file), filename: `${safeName(p.name).replace(/ /g, '-')}-proof.${p.proof_file.split('.').pop()}`, alt: `${p.name} proof` },
     }, 600000);
-    const res: any = {}, problems: string[] = [];
-    for (const s of sites) {
-      const x = r[s] || {};
-      res[s] = x;
-      if (!x.edd_product_id) problems.push(`${s}: ${x.message || x.error || 'no product id returned'}`);
-      else if (x.warnings?.length) problems.push(`${s}: ${x.warnings.join('; ')}`);
-    }
-    const extra: any = { publish_note: problems.join('\n') };
-    if (res.memoja?.edd_product_id) Object.assign(extra, { memoja_id: String(res.memoja.edd_product_id), memoja_url: res.memoja.product_url || '' });
-    if (res.plotos?.edd_product_id) Object.assign(extra, { plotos_id: String(res.plotos.edd_product_id), plotos_url: res.plotos.product_url || '' });
-    const failed = sites.filter((s) => !res[s]?.edd_product_id);
-    if (failed.length) {
-      q.run(`UPDATE products SET ${Object.keys(extra).map((k) => `${k}=?`).join(', ')} WHERE id=?`, ...Object.values(extra), id);
-      block(id, 'system', `Publishing failed on ${failed.join(' and ')}: ${problems.join(' | ')}`);
-      return;
-    }
-    setStatus(id, 'published', 'system', extra, problems.length ? `with warnings: ${problems.join(' | ')}` : '');
-    notify('admin', `🚀 Published: ${p.name}${problems.length ? `\n⚠️ ${problems.join('\n')}` : ''}`, id);
+    if (!r.accepted) applyPublishResult(id, r);
   } catch (e: any) {
-    block(id, 'system', `Publishing failed: ${e.message}`);
+    // A gateway timeout means n8n is most likely still working: wait for its callback (the worker blocks it after 20 min).
+    if (/(502|504)|timed? ?out|abort/i.test(e.message)) log(id, 'system', 'Publishing is taking a while; waiting for n8n');
+    else block(id, 'system', `Publishing failed: ${e.message}`);
   }
+}
+
+// Result from n8n: { memoja: {edd_product_id, product_url, warnings, message}, plotos: {...} }
+export function applyPublishResult(id: number, r: any) {
+  const p = getProduct(id);
+  const sites = p.sites === 'both' ? ['memoja', 'plotos'] : [p.sites];
+  const res: any = {}, problems: string[] = [];
+  for (const s of sites) {
+    const x = r?.[s] || {};
+    res[s] = x;
+    if (!x.edd_product_id) problems.push(`${s}: ${x.message || x.error || 'no product id returned'}`);
+    else if (x.warnings?.length) problems.push(`${s}: ${x.warnings.join('; ')}`);
+  }
+  const extra: any = { publish_note: problems.join('
+') };
+  if (res.memoja?.edd_product_id) Object.assign(extra, { memoja_id: String(res.memoja.edd_product_id), memoja_url: res.memoja.product_url || '' });
+  if (res.plotos?.edd_product_id) Object.assign(extra, { plotos_id: String(res.plotos.edd_product_id), plotos_url: res.plotos.product_url || '' });
+  const failed = sites.filter((s) => !res[s]?.edd_product_id);
+  if (failed.length) {
+    q.run(`UPDATE products SET ${Object.keys(extra).map((k) => `${k}=?`).join(', ')} WHERE id=?`, ...Object.values(extra), id);
+    block(id, 'system', `Publishing failed on ${failed.join(' and ')}: ${problems.join(' | ')}`);
+    return;
+  }
+  setStatus(id, 'published', 'system', { ...extra, blocker: '' }, problems.length ? `with warnings: ${problems.join(' | ')}` : '');
+  notify('admin', `🚀 Published: ${p.name}${problems.length ? `
+⚠️ ${problems.join('
+')}` : ''}`, id);
 }
 
 // Finds product folders on Google Drive (also ones uploaded by hand) and marks those products uploaded.
