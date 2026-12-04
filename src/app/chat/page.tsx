@@ -13,13 +13,20 @@ export default function Chat() {
   const [busy, setBusy] = useState(false);
   const [big, setBig] = useState<any>(null);
   const last = useRef(0);
+  const since = useRef(0);
+  const [editing, setEditing] = useState<{ id: number; text: string } | null>(null);
   const bottom = useRef<HTMLDivElement>(null);
   const fileRef = useRef<HTMLInputElement>(null);
 
   const load = useCallback(async () => {
     try {
-      const r = await api(`/api/chat${last.current ? `?after=${last.current}` : ''}`);
+      const r = await api(`/api/chat${last.current ? `?after=${last.current}&since=${since.current}` : ''}`);
       setOthers(r.others);
+      since.current = r.now;
+      if (r.changed?.length) {
+        const ch = new Map(r.changed.map((m: any) => [m.id, m]));
+        setMsgs((m) => (m || []).map((x) => (ch.get(x.id) as any) || x));
+      }
       if (r.messages.length || !last.current) {
         setMsgs((m) => (last.current ? [...(m || []), ...r.messages] : r.messages));
         if (r.messages.length) last.current = r.messages[r.messages.length - 1].id;
@@ -42,6 +49,15 @@ export default function Chat() {
     } catch (e) { toastErr(e); }
     setBusy(false);
   };
+  const saveEdit = async () => {
+    if (!editing) return;
+    try { await api(`/api/chat/${editing.id}`, { method: 'PATCH', body: { text: editing.text } as any }); setEditing(null); await load(); }
+    catch (e) { toastErr(e); }
+  };
+  const del = async (m: any) => {
+    if (!confirm('Delete this message?')) return;
+    try { await api(`/api/chat/${m.id}`, { method: 'DELETE' }); await load(); } catch (e) { toastErr(e); }
+  };
   if (!me || !msgs) return <Loading />;
   const online = others.filter((o) => Date.now() - (o.chat_seen || 0) < 60000);
 
@@ -63,9 +79,24 @@ export default function Chat() {
             <div key={m.id}>
               {showDay && <div className="my-3 text-center text-xs text-zinc-600">{new Date(m.created_at).toLocaleDateString(undefined, { weekday: 'long', day: 'numeric', month: 'short' })}</div>}
               <div className={cx('flex', mine ? 'justify-end' : 'justify-start', !grouped && 'mt-2')}>
-                <div className={cx('max-w-[85%] sm:max-w-[70%]')}>
+                <div className={cx('group relative max-w-[85%] sm:max-w-[70%]')}>
+                  {!m.deleted_at && (mine || me.user.role === 'admin') && editing?.id !== m.id && (
+                    <div className={cx('absolute top-0 hidden gap-1 group-hover:flex', mine ? '-left-14' : '-right-14')}>
+                      {mine && !m.file && <button title="Edit" onClick={() => setEditing({ id: m.id, text: m.text })} className="rounded bg-zinc-800 px-1.5 py-0.5 text-xs text-zinc-300 hover:bg-zinc-700">✎</button>}
+                      <button title="Delete" onClick={() => del(m)} className="rounded bg-zinc-800 px-1.5 py-0.5 text-xs text-red-300 hover:bg-zinc-700">🗑</button>
+                    </div>
+                  )}
                   {!grouped && <div className={cx('mb-0.5 text-xs text-zinc-500', mine && 'text-right')}>{mine ? 'You' : m.name} · {new Date(m.created_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</div>}
-                  {m.file ? (
+                  {m.deleted_at ? (
+                    <div className="rounded-2xl border border-dashed border-zinc-800 px-3 py-2 text-sm italic text-zinc-500">Message deleted</div>
+                  ) : editing?.id === m.id ? (
+                    <div className="w-72 max-w-full space-y-1">
+                      <textarea autoFocus rows={3} value={editing.text} onChange={(e) => setEditing({ ...editing, text: e.target.value })}
+                        onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); saveEdit(); } if (e.key === 'Escape') setEditing(null); }}
+                        className="w-full rounded-lg border border-violet-500 bg-zinc-950 px-3 py-2 text-sm outline-none" />
+                      <div className="flex justify-end gap-2 text-xs"><button onClick={() => setEditing(null)} className="text-zinc-400">Cancel</button><button onClick={saveEdit} className="text-violet-300">Save</button></div>
+                    </div>
+                  ) : m.file ? (
                     <button onClick={() => setBig(m)} className="block overflow-hidden rounded-xl border border-zinc-800">
                       {m.mime.startsWith('video/')
                         ? <div className="grid h-32 w-48 place-items-center bg-zinc-900 text-sm text-zinc-300">▶ {m.file_name}</div>
@@ -74,6 +105,7 @@ export default function Chat() {
                   ) : (
                     <div className={cx('whitespace-pre-wrap break-words rounded-2xl px-3 py-2 text-sm', mine ? 'bg-violet-600 text-white' : 'bg-zinc-800 text-zinc-100')}>
                       <Linkify text={m.text} />
+                      {m.edited_at && <span className={cx('ml-1 text-[10px]', mine ? 'text-white/60' : 'text-zinc-500')}>(edited)</span>}
                     </div>
                   )}
                 </div>

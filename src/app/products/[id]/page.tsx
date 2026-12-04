@@ -261,25 +261,27 @@ function Images({ p, reload, act }: any) {
       <h2 className="mb-3 text-sm font-medium">Images</h2>
       <div className="grid gap-4 sm:grid-cols-2">
         <Drop p={p} kind="thumb" label="Product thumbnail" file={p.thumb_file} reload={reload} act={act} />
-        <Drop p={p} kind="proof" label="Proof image" file={p.proof_file} reload={reload} act={act} />
+        <Proofs p={p} reload={reload} act={act} />
       </div>
     </Card>
   );
 }
+
+const upload = async (p: any, kind: string, files: File[], label: string, reload: any, setBusy: any) => {
+  if (!files.length) return;
+  setBusy(true);
+  const fd = new FormData(); fd.append('kind', kind); files.forEach((f) => fd.append('file', f));
+  try { await api(`/api/products/${p.id}/image`, { method: 'POST', body: fd }); reload(); toast(files.length > 1 ? `${files.length} ${label.toLowerCase()}s uploaded` : `${label} uploaded`); }
+  catch (e) { toastErr(e); }
+  setBusy(false);
+};
 
 function Drop({ p, kind, label, file, reload, act }: any) {
   const ref = useRef<HTMLInputElement>(null);
   const [over, setOver] = useState(false);
   const [busy, setBusy] = useState(false);
   const locked = ['publishing', 'published', 'cancelled'].includes(p.status);
-  const send = async (f?: File) => {
-    if (!f) return;
-    setBusy(true);
-    const fd = new FormData(); fd.append('kind', kind); fd.append('file', f);
-    try { await api(`/api/products/${p.id}/image`, { method: 'POST', body: fd }); reload(); toast(`${label} uploaded`); }
-    catch (e) { toastErr(e); }
-    setBusy(false);
-  };
+  const send = (f?: File | null) => f && upload(p, kind, [f], label, reload, setBusy);
   return (
     <div>
       <Label>{label}</Label>
@@ -291,8 +293,51 @@ function Drop({ p, kind, label, file, reload, act }: any) {
           over ? 'border-violet-500 bg-violet-500/10' : 'border-zinc-700 hover:border-zinc-500', locked && 'cursor-default')}>
         {busy ? 'Uploading…' : file ? <img src={`/api/files/${file}`} alt={label} className="h-full w-full object-contain" /> : 'Drop an image or click'}
       </div>
-      <input ref={ref} type="file" accept="image/*" className="hidden" onChange={(e) => send(e.target.files?.[0])} />
+      <input ref={ref} type="file" accept="image/*" className="hidden" onChange={(e) => { send(e.target.files?.[0]); e.target.value = ''; }} />
       {file && !locked && <button className="mt-1 text-xs text-zinc-500 hover:text-red-300" onClick={() => act({ action: 'remove_image', kind })}>Remove</button>}
+    </div>
+  );
+}
+
+// Main proof + any extra proofs. All of them go to the top of the product description on the sites.
+function Proofs({ p, reload, act }: any) {
+  const ref = useRef<HTMLInputElement>(null);
+  const [over, setOver] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const locked = ['publishing', 'published', 'cancelled'].includes(p.status);
+  let extra: string[] = [];
+  try { extra = JSON.parse(p.proof_extra || '[]'); } catch {}
+  const all = [p.proof_file, ...extra].filter(Boolean);
+  const send = (fl: FileList | null) => fl && upload(p, 'proof', Array.from(fl), 'Proof image', reload, setBusy);
+  const zone = (big: boolean) => (
+    <div
+      onDragOver={(e) => { e.preventDefault(); setOver(true); }} onDragLeave={() => setOver(false)}
+      onDrop={(e) => { e.preventDefault(); setOver(false); if (!locked) send(e.dataTransfer.files); }}
+      onClick={() => !locked && ref.current?.click()}
+      className={cx('grid cursor-pointer place-items-center rounded-lg border border-dashed text-center text-sm text-zinc-500',
+        big ? 'aspect-video' : 'aspect-square text-xs', over ? 'border-violet-500 bg-violet-500/10' : 'border-zinc-700 hover:border-zinc-500', locked && 'hidden')}>
+      {busy ? 'Uploading…' : big ? 'Drop proof images or click (several allowed)' : '+ Add'}
+    </div>
+  );
+  return (
+    <div>
+      <Label>Proof images {all.length > 1 && <span className="text-zinc-500">({all.length})</span>}</Label>
+      {!all.length ? zone(true) : (
+        <div className="grid grid-cols-3 gap-2">
+          {all.map((f, i) => (
+            <div key={f} className="group relative">
+              <a href={`/api/files/${f}`} target="_blank" className="block aspect-square overflow-hidden rounded-lg border border-zinc-800 bg-zinc-950">
+                <img src={`/api/files/${f}`} alt={`Proof ${i + 1}`} className="h-full w-full object-contain" />
+              </a>
+              <span className="absolute left-1 top-1 rounded bg-black/70 px-1 text-[10px] text-zinc-300">{i === 0 ? 'Main' : i + 1}</span>
+              {!locked && <button onClick={() => act({ action: 'remove_image', kind: 'proof', file: f })} title="Remove"
+                className="absolute right-1 top-1 hidden rounded bg-black/70 px-1 text-xs text-red-300 group-hover:block">✕</button>}
+            </div>
+          ))}
+          {zone(false)}
+        </div>
+      )}
+      <input ref={ref} type="file" accept="image/*" multiple className="hidden" onChange={(e) => { send(e.target.files); e.target.value = ''; }} />
     </div>
   );
 }

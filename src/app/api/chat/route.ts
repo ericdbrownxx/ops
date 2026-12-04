@@ -3,16 +3,21 @@ import { me } from '@/lib/users';
 import { notify } from '@/lib/pipeline';
 import { saveAttachment } from '@/lib/files';
 
-// Team chat between the admin and the VA. ?after=<id> returns only newer messages (the page polls).
+// Team chat between the admin and the VA. ?after=<last id>&since=<server time of the last poll>
+// returns newer messages plus messages edited or deleted since then (the page polls).
 export const GET = handle(async (req) => {
   const u = await me(req);
-  const after = Number(new URL(req.url).searchParams.get('after')) || 0;
+  const sp = new URL(req.url).searchParams;
+  const after = Number(sp.get('after')) || 0, since = Number(sp.get('since')) || 0;
+  const t = now();
   const rows = after
     ? q.all('SELECT * FROM messages WHERE id>? ORDER BY id LIMIT 500', after)
     : q.all('SELECT * FROM (SELECT * FROM messages ORDER BY id DESC LIMIT 300) ORDER BY id');
-  q.run('UPDATE users SET chat_seen=? WHERE id=?', now(), u.id);
+  const changed = after && since
+    ? q.all('SELECT * FROM messages WHERE id<=? AND (edited_at>=? OR deleted_at>=?)', after, since, since) : [];
+  q.run('UPDATE users SET chat_seen=? WHERE id=?', t, u.id);
   const others = q.all('SELECT username, name, role, chat_seen FROM users WHERE active=1 AND id<>?', u.id);
-  return json({ messages: rows, others });
+  return json({ messages: rows, changed, others, now: t });
 });
 
 // JSON { text } or multipart: text + file(s) (pictures / videos).

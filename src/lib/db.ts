@@ -58,6 +58,10 @@ function migrate(d: any) {
   d.exec(`CREATE TABLE IF NOT EXISTS messages(
     id INTEGER PRIMARY KEY, user TEXT, name TEXT, text TEXT, product_id INTEGER,
     file TEXT DEFAULT '', file_name TEXT DEFAULT '', mime TEXT DEFAULT '', created_at INTEGER);`);
+  add('proof_extra', "TEXT DEFAULT '[]'");    // more proof images after proof_file (JSON list of stored file names)
+  const mcols = new Set(d.prepare('PRAGMA table_info(messages)').all().map((c: any) => c.name));
+  if (!mcols.has('edited_at')) d.exec('ALTER TABLE messages ADD COLUMN edited_at INTEGER');
+  if (!mcols.has('deleted_at')) d.exec('ALTER TABLE messages ADD COLUMN deleted_at INTEGER');
   // The working folder moved from D:\Ops to D:\!OPS (sorts first on the disk).
   d.prepare("UPDATE settings SET value=? WHERE key='agent_root' AND lower(value) IN ('d:\\ops', 'd:ops')").run('D:\\!OPS');
   d.exec(`CREATE TABLE IF NOT EXISTS attachments(

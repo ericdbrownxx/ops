@@ -8,7 +8,7 @@ import os from 'node:os';
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 
-const VERSION = '1.3.0';
+const VERSION = '1.4.0';
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const cfg = JSON.parse(fs.readFileSync(path.join(HERE, 'agent.json'), 'utf8'));
 const APP = String(cfg.app || '').replace(/\/$/, '');
@@ -114,7 +114,8 @@ async function upload(root, job) {
       if (!kind) continue;
       exclude.add(full);
       excludeArgs.push('--exclude', '/' + globEscape(rel + e.name));
-      if (sent.has(kind)) continue;
+      // One thumbnail; every proof image (proof, proof 2, proof-3 …) is sent.
+      if (kind === 'thumb' && sent.has(kind)) continue;
       sent.add(kind);
       if ((kind === 'proof' && job.needProof) || (kind === 'thumb' && job.needThumb)) await sendImage(job.id, kind, full).catch((x) => log(`  image upload failed: ${x.message}`));
     }

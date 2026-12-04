@@ -1,7 +1,7 @@
 import { q, now, json, handle, HttpError } from '@/lib/db';
 import { me } from '@/lib/users';
 import {
-  getProduct, view, setStatus, block, evaluate, resolve, settle, log, notify, queuePublish, safeName, statusLabel, attachmentsOf,
+  getProduct, view, setStatus, block, evaluate, resolve, settle, log, notify, queuePublish, safeName, statusLabel, attachmentsOf, proofList,
 } from '@/lib/pipeline';
 import { category, normCategory, internalLink } from '@/lib/categories';
 import { removeFile } from '@/lib/files';
@@ -137,11 +137,23 @@ export const POST = handle(async (req, { params }) => {
       break;
     }
     case 'remove_image': {
-      const kind = b.kind === 'proof' ? 'proof_file' : 'thumb_file';
       if (['publishing', 'published', 'cancelled'].includes(p.status) && !admin) throw new HttpError(400, "Can't change images now");
-      removeFile(p[kind]);
-      q.run(`UPDATE products SET ${kind}='', updated_at=? WHERE id=?`, now(), id);
-      log(id, u.username, `Removed ${kind === 'proof_file' ? 'proof image' : 'thumbnail'}`);
+      if (b.kind === 'proof') {
+        // Removing the main proof moves the next extra proof up.
+        const extra = proofList(p);
+        const file = String(b.file || p.proof_file);
+        let main = p.proof_file;
+        if (file === p.proof_file) main = extra.shift() || '';
+        else if (extra.includes(file)) extra.splice(extra.indexOf(file), 1);
+        else throw new HttpError(404, 'Image not found');
+        removeFile(file);
+        q.run('UPDATE products SET proof_file=?, proof_extra=?, updated_at=? WHERE id=?', main, JSON.stringify(extra), now(), id);
+        log(id, u.username, 'Removed a proof image');
+      } else {
+        removeFile(p.thumb_file);
+        q.run("UPDATE products SET thumb_file='', updated_at=? WHERE id=?", now(), id);
+        log(id, u.username, 'Removed thumbnail');
+      }
       break;
     }
     case 'priority':
@@ -167,7 +179,7 @@ export const POST = handle(async (req, { params }) => {
     case 'mark_published': need(); setStatus(id, 'published', u.username, {}, 'marked published by hand'); break;
     case 'delete': {
       need();
-      removeFile(p.thumb_file); removeFile(p.proof_file);
+      removeFile(p.thumb_file); removeFile(p.proof_file); proofList(p).forEach(removeFile);
       for (const a of attachmentsOf(id)) removeFile(a.file);
       q.run('DELETE FROM attachments WHERE product_id=?', id);
       q.run('DELETE FROM events WHERE product_id=?', id);

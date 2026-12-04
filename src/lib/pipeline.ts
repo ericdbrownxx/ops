@@ -41,6 +41,9 @@ export function view(p: any, u: User) {
   return out;
 }
 
+// Extra proof images (after the main proof_file), stored as a JSON list of file names.
+export const proofList = (p: any): string[] => { try { const a = JSON.parse(p.proof_extra || '[]'); return Array.isArray(a) ? a : []; } catch { return []; } };
+
 export const attachmentsOf = (productId: number) =>
   q.all('SELECT id, file, name, mime, size, user, created_at FROM attachments WHERE product_id=? ORDER BY id', productId);
 
@@ -208,6 +211,10 @@ export async function runPublish(id: number) {
       sites, driveFolderId: p.drive_folder_id, product,
       thumb: { url: signedUrl(p.thumb_file), filename: `${safeName(p.name).replace(/ /g, '-')}.${p.thumb_file.split('.').pop()}`, alt: p.name },
       proof: { url: signedUrl(p.proof_file), filename: `${safeName(p.name).replace(/ /g, '-')}-proof.${p.proof_file.split('.').pop()}`, alt: `${p.name} proof` },
+      // More proofs: n8n uploads them too and puts them under the main proof at the top of the description.
+      extraProofs: proofList(p).map((f, i) => ({
+        url: signedUrl(f), filename: `${safeName(p.name).replace(/ /g, '-')}-proof-${i + 2}.${f.split('.').pop()}`, alt: `${p.name} proof ${i + 2}`,
+      })),
     }, 600000);
     if (!r.accepted) applyPublishResult(id, r);
   } catch (e: any) {
