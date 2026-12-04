@@ -79,13 +79,9 @@ export default function Chat() {
             <div key={m.id}>
               {showDay && <div className="my-3 text-center text-xs text-zinc-600">{new Date(m.created_at).toLocaleDateString(undefined, { weekday: 'long', day: 'numeric', month: 'short' })}</div>}
               <div className={cx('flex', mine ? 'justify-end' : 'justify-start', !grouped && 'mt-2')}>
-                <div className={cx('group relative max-w-[85%] sm:max-w-[70%]')}>
-                  {!m.deleted_at && (mine || me.user.role === 'admin') && editing?.id !== m.id && (
-                    <div className={cx('absolute top-0 hidden gap-1 group-hover:flex', mine ? '-left-14' : '-right-14')}>
-                      {mine && !m.file && <button title="Edit" onClick={() => setEditing({ id: m.id, text: m.text })} className="rounded bg-zinc-800 px-1.5 py-0.5 text-xs text-zinc-300 hover:bg-zinc-700">✎</button>}
-                      <button title="Delete" onClick={() => del(m)} className="rounded bg-zinc-800 px-1.5 py-0.5 text-xs text-red-300 hover:bg-zinc-700">🗑</button>
-                    </div>
-                  )}
+                <div className={cx('group flex max-w-[92%] items-center gap-2 sm:max-w-[78%]', mine && 'flex-row-reverse')}>
+                <div className="min-w-0">
+                  {/* (actions sit beside the bubble, inside the same hover area) */}
                   {!grouped && <div className={cx('mb-0.5 text-xs text-zinc-500', mine && 'text-right')}>{mine ? 'You' : m.name} · {new Date(m.created_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</div>}
                   {m.deleted_at ? (
                     <div className="rounded-2xl border border-dashed border-zinc-800 px-3 py-2 text-sm italic text-zinc-500">Message deleted</div>
@@ -108,6 +104,13 @@ export default function Chat() {
                       {m.edited_at && <span className={cx('ml-1 text-[10px]', mine ? 'text-white/60' : 'text-zinc-500')}>(edited)</span>}
                     </div>
                   )}
+                </div>
+                {!m.deleted_at && (mine || me.user.role === 'admin') && editing?.id !== m.id && (
+                  <div className="flex shrink-0 gap-1 self-end opacity-100 transition-opacity md:opacity-0 md:group-hover:opacity-100 md:focus-within:opacity-100">
+                    {mine && !m.file && <button title="Edit" onClick={() => setEditing({ id: m.id, text: m.text })} className="rounded-md border border-zinc-700 bg-zinc-800 px-2.5 py-1.5 text-sm text-zinc-200 hover:bg-zinc-700">✎ Edit</button>}
+                    <button title="Delete" onClick={() => del(m)} className="rounded-md border border-zinc-700 bg-zinc-800 px-2.5 py-1.5 text-sm text-red-300 hover:bg-zinc-700">🗑</button>
+                  </div>
+                )}
                 </div>
               </div>
             </div>
