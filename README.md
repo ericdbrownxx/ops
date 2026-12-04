@@ -1,6 +1,7 @@
 # Ops — product pipeline dashboard
 
 ops.mambadgp.com. Request → download → clean → upload to Drive (PC agent) → images → review → publish to memoja.com / academy.plotos.io.
+n**Full setup guide (server, n8n, PC agent, backups, troubleshooting): [docs/SETUP.md](docs/SETUP.md)**
 
 Roles: **admin** (everything) and **VA** (name, links, category, status, notes, images; no prices/descriptions/SEO/IDs).
 
