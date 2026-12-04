@@ -46,12 +46,12 @@ export function Badge({ tone = 'zinc', children }: any) {
 }
 
 export const STATUS_TONE: Record<string, string> = {
-  requested: 'zinc', downloading: 'blue', cleaning: 'blue', cleaned: 'violet', uploading: 'violet', uploaded: 'amber',
+  requested: 'zinc', cleaning: 'blue', cleaned: 'violet', uploading: 'violet',
   review: 'green', publishing: 'violet', published: 'green', blocked: 'red', cancelled: 'zinc',
 };
 export const STATUS_LABEL: Record<string, string> = {
-  requested: 'Requested', downloading: 'Downloading', cleaning: 'Cleaning', cleaned: 'Waiting to upload', uploading: 'Uploading',
-  uploaded: 'Missing items', review: 'Ready for review', publishing: 'Publishing', published: 'Published', blocked: 'Blocked', cancelled: 'Cancelled',
+  requested: 'Pending', cleaning: 'Cleaning', cleaned: 'Ready to upload', uploading: 'Uploading',
+  review: 'Ready to publish', publishing: 'Publishing', published: 'Published', blocked: 'Flagged', cancelled: 'Cancelled',
 };
 export const StatusBadge = ({ s }: { s: string }) => <Badge tone={STATUS_TONE[s] || 'zinc'}>{STATUS_LABEL[s] || s}</Badge>;
 

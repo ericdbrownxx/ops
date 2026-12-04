@@ -16,9 +16,10 @@ export const GET = handle(async (req) => {
   }
   const limit = Math.min(1000, Number(sp.get('limit')) || 300);
   const rows = q.all(
-    `SELECT * FROM products ${where.length ? 'WHERE ' + where.join(' AND ') : ''} ORDER BY updated_at DESC LIMIT ?`, ...args, limit,
+    `SELECT * FROM products ${where.length ? 'WHERE ' + where.join(' AND ') : ''} ORDER BY priority DESC, updated_at DESC LIMIT ?`, ...args, limit,
   );
-  return json({ products: rows.map((p) => { const v = view(p, u); delete v.description; return v; }) });
+  const att = new Map<number, number>(q.all('SELECT product_id, COUNT(*) n FROM attachments GROUP BY product_id').map((r) => [r.product_id, r.n]));
+  return json({ products: rows.map((p) => { const v = view(p, u); delete v.description; v.attachments = att.get(p.id) || 0; return v; }) });
 });
 
 export const POST = handle(async (req) => {

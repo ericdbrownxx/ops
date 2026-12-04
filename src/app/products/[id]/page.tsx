@@ -38,19 +38,24 @@ export default function ProductPage({ params }: { params: Promise<{ id: string }
       <div className="mb-5">
         <Link href="/products" className="text-sm text-zinc-500 hover:text-zinc-300">← Products</Link>
         <div className="mt-2 flex flex-wrap items-center gap-3">
-          <h1 className="text-xl font-semibold tracking-tight">{p.name}</h1>
+          <h1 className="text-xl font-semibold tracking-tight">{p.priority ? '🔥 ' : ''}{p.name}</h1>
           <StatusBadge s={p.status} />
           <span className="text-sm text-zinc-500">{p.category} · {p.type}{p.size_gb ? ` · ${p.size_gb} GB` : ''}</span>
+          {admin && <button onClick={() => act({ action: 'priority', on: !p.priority }, p.priority ? 'Priority removed' : 'Marked as priority')}
+            className={cx('rounded-md border px-2 py-0.5 text-xs', p.priority ? 'border-orange-500/60 bg-orange-500/10 text-orange-300' : 'border-zinc-700 text-zinc-400 hover:text-zinc-200')}>
+            {p.priority ? '🔥 Priority' : 'Mark as priority'}</button>}
         </div>
       </div>
 
       {p.status === 'blocked' && (
-        <Card className="mb-4 border-red-900/60 bg-red-950/20 p-4">
-          <div className="text-sm font-medium text-red-300">Blocked</div>
-          <p className="mt-1 whitespace-pre-wrap text-sm text-red-200/90">{p.blocker}</p>
+        <Card className={cx('mb-4 p-4', p.flag_auto ? 'border-amber-900/60 bg-amber-950/20' : 'border-red-900/60 bg-red-950/20')}>
+          <div className={cx('text-sm font-medium', p.flag_auto ? 'text-amber-300' : 'text-red-300')}>🚩 Flagged{p.flag_auto ? ': something is missing' : ''}</div>
+          <p className={cx('mt-1 whitespace-pre-wrap text-sm', p.flag_auto ? 'text-amber-100/90' : 'text-red-200/90')}>{p.blocker}</p>
+          <p className="mt-1 text-xs text-zinc-500">{p.flag_auto ? 'Clears by itself once the missing items are added.' : 'Fix it, then click Resolve.'}</p>
           <div className="mt-3 flex flex-wrap gap-2">
-            <Btn size="sm" onClick={() => act({ action: 'unblock' }, 'Unblocked')}>Fixed, continue</Btn>
-            {(p.up_error || /upload/i.test(p.blocker)) && <Btn size="sm" onClick={() => act({ action: 'retry_upload' }, 'Upload queued again')}>Retry upload</Btn>}
+            {!p.flag_auto && <Btn size="sm" variant="primary" onClick={() => act({ action: 'unblock' }, 'Resolved')}>Resolve</Btn>}
+            {!!p.drive_folder_id && <Btn size="sm" onClick={() => act({ action: 'recheck' }, 'Checked again')}>Check again</Btn>}
+            {(p.up_error || /upload|folder not found/i.test(p.blocker)) && <Btn size="sm" onClick={() => act({ action: 'retry_upload' }, 'Upload queued again')}>Retry upload</Btn>}
           </div>
         </Card>
       )}
@@ -67,6 +72,8 @@ export default function ProductPage({ params }: { params: Promise<{ id: string }
           {admin ? <AdminDetails p={p} save={save} act={act} cats={me.categories} /> : <VaDetails p={p} save={save} />}
         </div>
         <div className="space-y-4">
+          <StatusPanel p={p} admin={admin} act={act} />
+          <Notes p={p} admin={admin} save={save} attachments={data.attachments || []} reload={reload} />
           <Info p={p} admin={admin} act={act} />
           <Card className="p-4">
             <h2 className="mb-2 text-sm font-medium">Activity</h2>
@@ -83,9 +90,7 @@ export default function ProductPage({ params }: { params: Promise<{ id: string }
 }
 
 function NextStep({ p, admin, act }: any) {
-  const [blockOpen, setBlockOpen] = useState(false);
-  const [reason, setReason] = useState('');
-  const [back, setBack] = useState({ note: '', to: 'uploaded' });
+  const [back, setBack] = useState({ note: '', to: 'flag' });
   const [sites, setSites] = useState(p.sites || 'both');
   const copy = () => { navigator.clipboard.writeText(p.local_path); toast('Folder path copied'); };
   const folder = (
@@ -96,55 +101,42 @@ function NextStep({ p, admin, act }: any) {
   let body: any = null;
   switch (p.status) {
     case 'requested':
-      body = <><p className="text-sm text-zinc-400">Start by downloading the files{p.source_url ? '' : ' (no download link yet)'}. Save them into this folder on the PC:</p>{folder}
-        <div className="mt-3 flex flex-wrap gap-2"><Btn variant="primary" onClick={() => act({ action: 'move', to: 'downloading' })}>Start downloading</Btn>
-          <Btn onClick={() => act({ action: 'move', to: 'cleaning' })}>Already downloaded → cleaning</Btn></div></>;
-      break;
-    case 'downloading':
-      body = <><p className="text-sm text-zinc-400">Download into this folder, then start cleaning:</p>{folder}
-        <div className="mt-3"><Btn variant="primary" onClick={() => act({ action: 'move', to: 'cleaning' })}>Downloaded → start cleaning</Btn></div></>;
+      body = <><p className="text-sm text-zinc-400">Download the files{p.source_url ? '' : ' (no download link yet)'} and start cleaning.</p>
+        <div className="mt-3"><Btn variant="primary" onClick={() => act({ action: 'move', to: 'cleaning' })}>Start cleaning</Btn></div></>;
       break;
     case 'cleaning':
-      body = <><p className="text-sm text-zinc-400">Remove watermarks and branding. When the folder below holds only the final, clean files (plus the thumbnail and proof image if you like), send it to Drive. The PC uploads it on its own, into the right category folder.</p>{folder}
-        <p className="mt-2 text-xs text-zinc-500">Tip: an image named like the product becomes the thumbnail, and one with "proof" in its name becomes the proof image. Both are kept out of the Drive upload.</p>
-        <div className="mt-3"><Btn variant="primary" onClick={() => act({ action: 'move', to: 'cleaned' }, 'Queued for upload')}>Cleaned → upload to Drive</Btn></div></>;
+      body = <><p className="text-sm text-zinc-400">Remove watermarks and branding. Create this folder on the PC and put the final files in it, with the thumbnail and the proof image:</p>{folder}
+        <p className="mt-2 text-xs text-zinc-500">An image named like the product (or "thumbnail") becomes the thumbnail, one with "proof" in its name becomes the proof image. Both are kept out of the Drive upload.</p>
+        <p className="mt-1 text-xs text-amber-300/80">Only click this once everything has finished copying: the upload starts right away.</p>
+        <div className="mt-3"><Btn variant="primary" onClick={() => act({ action: 'move', to: 'cleaned' }, 'Ready to upload: the PC starts within a minute')}>Ready to upload</Btn></div></>;
       break;
     case 'cleaned':
-      body = <><p className="text-sm text-zinc-400">Queued. The PC agent picks it up within a minute.</p>
-        <div className="mt-3"><Btn size="sm" onClick={() => act({ action: 'move', to: 'cleaning' })}>Back to cleaning</Btn></div></>;
+      body = <p className="text-sm text-zinc-400">Ready to upload. The PC agent starts uploading it to Google Drive within a minute.</p>;
       break;
     case 'uploading':
       body = <><div className="flex justify-between text-sm"><span>Uploading to Google Drive</span><span>{p.up_total ? `${Math.floor((p.up_bytes / p.up_total) * 100)}%` : 'starting…'}</span></div>
         <Bar v={p.up_total ? p.up_bytes / p.up_total : 0} />
         <p className="mt-1 text-xs text-zinc-500">{fmtBytes(p.up_bytes)} / {fmtBytes(p.up_total)} · {fmtBytes(p.up_speed)}/s · {dur(p.up_eta)} left · updated {ago(p.up_beat)}</p></>;
       break;
-    case 'uploaded':
-      body = <>{p.fix_pending
-          ? <p className="text-sm text-sky-200/90">Sent back by the admin (see the note above). Fix it, then confirm.</p>
-          : <p className="text-sm text-amber-200/90">Files are on Drive. Still missing: <b>{p.checks.filter((c: any) => !c.ok).map((c: any) => c.label.toLowerCase()).join(', ')}</b>. It moves to review by itself once everything is there.</p>}
-        <div className="mt-3 flex flex-wrap gap-2">
-          {!!p.fix_pending && <Btn variant="primary" onClick={() => act({ action: 'fixed' }, 'Sent to review')}>Fixed → send to review</Btn>}
-          <Btn size="sm" onClick={() => act({ action: 'move', to: 'cleaning' })}>Re-clean and upload again</Btn></div></>;
-      break;
     case 'review':
       body = admin ? <>
-        <p className="text-sm text-zinc-400">Everything is in place. Check the images and description below, then publish.</p>
+        <p className="text-sm text-emerald-300/90">✓ Every check passed. Look over the images and description below, then publish (or publish it in bulk from the Products list).</p>
         <div className="mt-3 flex flex-wrap items-center gap-2">
           <Select value={sites} onChange={(e: any) => setSites(e.target.value)} className="w-auto"><option value="both">memoja + Plotos</option><option value="memoja">memoja only</option><option value="plotos">Plotos only</option></Select>
-          <Btn variant="primary" onClick={() => act({ action: 'approve', sites }, 'Publishing…')}>Approve and publish</Btn>
+          <Btn variant="primary" onClick={() => act({ action: 'approve', sites }, 'Publishing…')}>Publish</Btn>
         </div>
         <div className="mt-4 rounded-lg border border-zinc-800 p-3">
           <Label>Send back to the VA</Label>
           <Textarea rows={2} placeholder="What needs fixing?" value={back.note} onChange={(e: any) => setBack({ ...back, note: e.target.value })} />
           <div className="mt-2 flex flex-wrap items-center gap-2">
-            <Select value={back.to} onChange={(e: any) => setBack({ ...back, to: e.target.value })} className="w-auto"><option value="uploaded">Fix images or details</option><option value="cleaning">Clean the files again</option></Select>
+            <Select value={back.to} onChange={(e: any) => setBack({ ...back, to: e.target.value })} className="w-auto"><option value="flag">Flag: fix images or details</option><option value="cleaning">Clean the files again</option></Select>
             <Btn size="sm" variant="danger" onClick={() => act({ action: 'reject', ...back }, 'Sent back')}>Send back</Btn>
           </div>
         </div>
-      </> : <p className="text-sm text-emerald-300/90">Done on your side. Waiting for the admin to approve.</p>;
+      </> : <p className="text-sm text-emerald-300/90">Done on your side. Waiting for the admin to publish.</p>;
       break;
     case 'publishing':
-      body = <p className="text-sm text-violet-300">Publishing to {p.sites === 'both' || !p.sites ? 'memoja and Plotos' : p.sites}… this takes a minute or two.</p>;
+      body = <p className="text-sm text-violet-300">{p.publish_started ? `Publishing to ${p.sites === 'both' || !p.sites ? 'memoja and Plotos' : p.sites}… this takes a minute or two.` : 'Waiting in the publish queue.'}</p>;
       break;
     case 'published':
       body = <p className="text-sm text-emerald-300/90">Live. {admin && p.publish_note ? <span className="text-amber-300">Warnings: {p.publish_note}</span> : null}</p>;
@@ -153,20 +145,110 @@ function NextStep({ p, admin, act }: any) {
       body = <p className="text-sm text-zinc-400">Cancelled.{admin && <> <button className="underline" onClick={() => act({ action: 'restore' })}>Restore</button></>}</p>;
       break;
     case 'blocked':
-      body = <p className="text-sm text-zinc-400">Fix the problem above, then click "Fixed, continue".</p>;
+      body = <p className="text-sm text-zinc-400">See the flag above.</p>;
       break;
   }
-  const canBlock = !['published', 'cancelled', 'publishing', 'blocked'].includes(p.status);
   return (
     <Card className="p-4">
-      <div className="mb-2 flex items-center justify-between"><h2 className="text-sm font-medium">Next step</h2>
-        {canBlock && <button className="text-xs text-zinc-500 hover:text-red-300" onClick={() => setBlockOpen(!blockOpen)}>Report a problem</button>}</div>
+      <h2 className="mb-2 text-sm font-medium">Next step</h2>
       {body}
-      {blockOpen && (
-        <div className="mt-4 rounded-lg border border-red-900/50 p-3">
-          <Label>What's wrong? (password needed, watermark can't be removed, broken download…)</Label>
-          <Input value={reason} onChange={(e: any) => setReason(e.target.value)} />
-          <Btn size="sm" variant="danger" className="mt-2" onClick={() => { act({ action: 'block', reason }, 'Reported'); setBlockOpen(false); setReason(''); }}>Block with this reason</Btn>
+    </Card>
+  );
+}
+
+// Sidebar: change the status by hand, or flag the product for the admin (or the VA) to look at.
+const MOVES: Record<string, Record<string, string[]>> = {
+  va: { requested: ['cleaning'], cleaning: ['requested', 'cleaned'], cleaned: ['cleaning'], blocked: ['cleaning'] },
+  admin: { requested: ['cleaning', 'cleaned'], cleaning: ['requested', 'cleaned'], cleaned: ['requested', 'cleaning'], blocked: ['requested', 'cleaning', 'cleaned'], review: ['cleaning'] },
+};
+const LABEL: Record<string, string> = { requested: 'Pending', cleaning: 'Cleaning', cleaned: 'Ready to upload' };
+
+function StatusPanel({ p, admin, act }: any) {
+  const [flag, setFlag] = useState(false);
+  const [reason, setReason] = useState('');
+  const moves = MOVES[admin ? 'admin' : 'va'][p.status] || [];
+  const canFlag = !['published', 'cancelled', 'publishing', 'uploading', 'blocked'].includes(p.status);
+  if (!moves.length && !canFlag) return null;
+  return (
+    <Card className="space-y-3 p-4">
+      <h2 className="text-sm font-medium">Status</h2>
+      <div className="flex items-center gap-2"><StatusBadge s={p.status} /></div>
+      {moves.length > 0 && (
+        <Select value="" onChange={(e: any) => e.target.value && act({ action: 'move', to: e.target.value }, `Moved to ${LABEL[e.target.value]}`)}>
+          <option value="">Change status to…</option>
+          {moves.map((m) => <option key={m} value={m}>{LABEL[m]}</option>)}
+        </Select>
+      )}
+      {canFlag && (flag ? (
+        <div className="rounded-lg border border-red-900/50 p-3">
+          <Label>What needs checking?</Label>
+          <Textarea rows={3} autoFocus value={reason} onChange={(e: any) => setReason(e.target.value)} placeholder="Password needed, watermark can't be removed, files missing…" />
+          <div className="mt-2 flex gap-2">
+            <Btn size="sm" variant="danger" onClick={() => { act({ action: 'block', reason }, 'Flagged'); setFlag(false); setReason(''); }}>🚩 Flag</Btn>
+            <Btn size="sm" variant="ghost" onClick={() => setFlag(false)}>Cancel</Btn>
+          </div>
+          <p className="mt-2 text-xs text-zinc-500">You can attach screenshots or a video in Notes below.</p>
+        </div>
+      ) : <Btn size="sm" variant="danger" onClick={() => setFlag(true)}>🚩 Flag for review</Btn>)}
+    </Card>
+  );
+}
+
+// VA notes + reference pictures / videos.
+function Notes({ p, admin, save, attachments, reload }: any) {
+  const me = useMe();
+  const [note, setNote] = useState(p.va_note || '');
+  const [busy, setBusy] = useState(false);
+  const [big, setBig] = useState<any>(null);
+  const ref = useRef<HTMLInputElement>(null);
+  useEffect(() => { setNote(p.va_note || ''); }, [p.va_note]);
+  const upload = async (files?: FileList | null) => {
+    if (!files?.length) return;
+    setBusy(true);
+    const fd = new FormData(); for (const f of Array.from(files)) fd.append('file', f);
+    try { await api(`/api/products/${p.id}/attachments`, { method: 'POST', body: fd }); toast('Attached'); reload(); }
+    catch (e) { toastErr(e); }
+    setBusy(false);
+  };
+  const remove = async (a: any) => {
+    if (!confirm(`Remove ${a.name}?`)) return;
+    try { await api(`/api/products/${p.id}/attachments?aid=${a.id}`, { method: 'DELETE' }); reload(); } catch (e) { toastErr(e); }
+  };
+  return (
+    <Card className="space-y-3 p-4">
+      <h2 className="text-sm font-medium">{admin ? "VA's notes" : 'Your notes'}</h2>
+      <Textarea rows={4} value={note} onChange={(e: any) => setNote(e.target.value)} placeholder={admin ? 'No note from the VA.' : 'Anything the admin should know…'} />
+      {note !== (p.va_note || '') && <Btn size="sm" onClick={() => save({ va_note: note }, 'Note saved')}>Save note</Btn>}
+      <div
+        onDragOver={(e) => e.preventDefault()} onDrop={(e) => { e.preventDefault(); upload(e.dataTransfer.files); }}
+        onClick={() => !busy && ref.current?.click()}
+        className="cursor-pointer rounded-lg border border-dashed border-zinc-700 px-3 py-3 text-center text-xs text-zinc-500 hover:border-zinc-500">
+        {busy ? 'Uploading…' : '📎 Drop pictures or videos here, or click (up to 300 MB each)'}
+      </div>
+      <input ref={ref} type="file" multiple accept="image/*,video/*" className="hidden" onChange={(e) => { upload(e.target.files); e.target.value = ''; }} />
+      {attachments.length > 0 && (
+        <div className="grid grid-cols-3 gap-2">
+          {attachments.map((a: any) => (
+            <div key={a.id} className="group relative">
+              <button onClick={() => setBig(a)} className="block aspect-square w-full overflow-hidden rounded-md border border-zinc-800 bg-zinc-950" title={`${a.name} · ${a.user} · ${ago(a.created_at)}`}>
+                {a.mime.startsWith('video/')
+                  ? <div className="grid h-full place-items-center text-2xl text-zinc-400">▶</div>
+                  : <img src={`/api/files/${a.file}`} alt={a.name} className="h-full w-full object-cover" />}
+              </button>
+              {(admin || a.user === me?.user.username) && <button onClick={() => remove(a)} className="absolute right-1 top-1 hidden rounded bg-black/70 px-1 text-xs text-red-300 group-hover:block">✕</button>}
+            </div>
+          ))}
+        </div>
+      )}
+      {big && (
+        <div className="fixed inset-0 z-50 grid place-items-center bg-black/80 p-4" onClick={() => setBig(null)}>
+          <div className="max-h-full max-w-4xl" onClick={(e) => e.stopPropagation()}>
+            {big.mime.startsWith('video/')
+              ? <video src={`/api/files/${big.file}`} controls autoPlay className="max-h-[80vh] max-w-full rounded-lg" />
+              : <img src={`/api/files/${big.file}`} alt={big.name} className="max-h-[80vh] max-w-full rounded-lg" />}
+            <div className="mt-2 flex justify-between text-xs text-zinc-400"><span>{big.name} · {big.user} · {ago(big.created_at)}</span>
+              <a href={`/api/files/${big.file}`} target="_blank" className="underline">Open full size</a></div>
+          </div>
         </div>
       )}
     </Card>
@@ -219,7 +301,7 @@ function Checks({ p }: any) {
   if (['published', 'cancelled'].includes(p.status)) return null;
   return (
     <Card className="p-4">
-      <h2 className="mb-2 text-sm font-medium">Checklist before review</h2>
+      <h2 className="mb-2 text-sm font-medium">Checklist before publishing</h2>
       <ul className="grid gap-1.5 sm:grid-cols-2">
         {p.checks.map((c: any) => <li key={c.key} className={cx('text-sm', c.ok ? 'text-emerald-300/90' : 'text-zinc-500')}>{c.ok ? '✓' : '○'} {c.label}</li>)}
       </ul>
@@ -228,7 +310,6 @@ function Checks({ p }: any) {
 }
 
 function VaDetails({ p, save }: any) {
-  const [note, setNote] = useState(p.va_note || '');
   const [src, setSrc] = useState(p.source_url || '');
   return (
     <Card className="space-y-3 p-4">
@@ -236,8 +317,7 @@ function VaDetails({ p, save }: any) {
       {p.features_url && <div className="text-sm"><span className="text-zinc-500">Sales page: </span><a href={p.features_url} target="_blank" className="break-all text-violet-300 hover:underline">{p.features_url}</a></div>}
       <div><Label>Download link</Label><div className="flex gap-2"><Input value={src} onChange={(e: any) => setSrc(e.target.value)} />
         {src && <a href={src} target="_blank" className="rounded-lg border border-zinc-700 px-3 py-2 text-sm hover:bg-zinc-800">Open</a>}</div></div>
-      <div><Label>Your notes</Label><Textarea rows={3} value={note} onChange={(e: any) => setNote(e.target.value)} /></div>
-      <Btn size="sm" onClick={() => save({ va_note: note, source_url: src })}>Save</Btn>
+      <Btn size="sm" onClick={() => save({ source_url: src })}>Save</Btn>
     </Card>
   );
 }
@@ -306,7 +386,7 @@ function Info({ p, admin, act }: any) {
       {admin && <>
         <div><span className="text-zinc-500">memoja: </span>{p.memoja_url ? <L href={p.memoja_url}>{p.memoja_url.replace(/^https?:\/\//, '')}</L> : <span className="text-zinc-600">—</span>}</div>
         <div><span className="text-zinc-500">Plotos: </span>{p.plotos_url ? <L href={p.plotos_url}>{p.plotos_url.replace(/^https?:\/\//, '')}</L> : <span className="text-zinc-600">—</span>}</div>
-        {p.status === 'published' && <Btn size="sm" className="mt-2" onClick={() => act({ action: 'move', to: 'uploaded' })}>Re-open (to publish again)</Btn>}
+        {p.status === 'published' && <Btn size="sm" className="mt-2" onClick={() => act({ action: 'reopen' })}>Re-open (to publish again)</Btn>}
       </>}
     </Card>
   );

@@ -1,23 +1,34 @@
 'use client';
-import { useEffect } from 'react';
+import { useEffect, useState } from 'react';
 import Link from 'next/link';
 import { useMe } from '@/components/Shell';
-import { Card, PageHeader, Loading, Badge, StatusBadge, useLoad, fmtBytes, ago, dur, STATUS_LABEL, cx, Bar } from '@/components/ui';
+import { Card, PageHeader, Loading, Badge, StatusBadge, Btn, useLoad, fmtBytes, ago, dur, STATUS_LABEL, cx, Bar, api, toast, toastErr } from '@/components/ui';
 
-const FLOW = ['requested', 'downloading', 'cleaning', 'cleaned', 'uploading', 'uploaded', 'review', 'publishing', 'published'];
+const FLOW = ['requested', 'cleaning', 'cleaned', 'uploading', 'blocked', 'review', 'publishing', 'published'];
 
 export default function Dashboard() {
   const me = useMe();
   const { data, reload } = useLoad<any>('/api/stats');
+  const [busy, setBusy] = useState(false);
   useEffect(() => { const t = setInterval(reload, 15000); return () => clearInterval(t); }, [reload]);
   if (!data || !me) return <Loading />;
   const admin = me.user.role === 'admin';
   const agentOk = data.agent.seen && Date.now() - data.agent.seen < 5 * 60000;
+  const publishAll = async () => {
+    if (!confirm(`Publish all ${data.ready.length} products that are ready? Each goes to the sites chosen on it (usually memoja + Plotos), one after another.`)) return;
+    setBusy(true);
+    try {
+      const r = await api('/api/products/bulk', { method: 'POST', body: { action: 'publish', ids: data.ready.map((p: any) => p.id) } as any });
+      toast(`${r.queued} queued for publishing`);
+      if (r.skipped.length) toastErr(r.skipped.slice(0, 3).join(' · '));
+    } catch (e) { toastErr(e); }
+    setBusy(false); reload();
+  };
 
   return (
     <div>
       <PageHeader title={`Hi ${me.user.name || me.user.username}`} sub={`${data.published7} published in the last 7 days`}>
-        {admin && <Link href="/products/new" className="rounded-lg bg-violet-500 px-3.5 py-2 text-sm font-medium hover:bg-violet-400">New request</Link>}
+        {admin && <Link href="/products/new" className="rounded-lg bg-violet-500 px-3.5 py-2 text-sm font-medium hover:bg-violet-400">Product Entry</Link>}
       </PageHeader>
 
       {admin && !data.bridge.ok && (
@@ -27,9 +38,11 @@ export default function Dashboard() {
       )}
 
       {/* Pipeline */}
-      <div className="mb-6 grid grid-cols-3 gap-2 sm:grid-cols-5 lg:grid-cols-9">
+      <div className="mb-6 grid grid-cols-4 gap-2 lg:grid-cols-8">
         {FLOW.map((s) => (
-          <Link key={s} href={`/products?status=${s}`} className="rounded-xl border border-zinc-800 bg-zinc-900/50 p-3 hover:border-zinc-600">
+          <Link key={s} href={`/products?status=${s}`}
+            className={cx('rounded-xl border bg-zinc-900/50 p-3 hover:border-zinc-600',
+              s === 'blocked' && data.counts[s] ? 'border-red-900/70' : s === 'review' && data.counts[s] ? 'border-emerald-900/70' : 'border-zinc-800')}>
             <div className="text-2xl font-semibold tabular-nums">{data.counts[s] || 0}</div>
             <div className="mt-1 text-xs text-zinc-400">{STATUS_LABEL[s]}</div>
           </Link>
@@ -38,18 +51,28 @@ export default function Dashboard() {
 
       <div className="grid gap-4 lg:grid-cols-2">
         {admin && (
-          <Section title="Ready for your review" count={data.review.length} tone="green" empty="Nothing waiting for approval.">
-            {data.review.map((p: any) => (
-              <Row key={p.id} p={p} right={<span className="text-xs text-zinc-500">${p.sale_price} · {ago(p.updated_at)}</span>} />
+          <Section title="✅ Ready to publish" count={data.ready.length} tone="green" empty="Nothing ready yet."
+            extra={data.ready.length > 0 && <Btn size="sm" variant="primary" disabled={busy} onClick={publishAll}>Publish all {data.ready.length}</Btn>}>
+            {data.publishing.length > 0 && (
+              <p className="px-3 pb-2 text-xs text-violet-300">Publishing now: {data.publishing.length} ({data.publishing.filter((p: any) => !p.publish_started).length} waiting in line)</p>
+            )}
+            {data.ready.map((p: any) => (
+              <Row key={p.id} p={p} right={<span className="shrink-0 text-xs text-zinc-500">${p.sale_price} · {p.sites === 'both' ? 'both sites' : p.sites}</span>} />
             ))}
           </Section>
         )}
 
-        <Section title="Blocked" count={data.blocked.length} tone="red" empty="Nothing blocked.">
-          {data.blocked.map((p: any) => (
-            <Row key={p.id} p={p} sub={<span className="text-red-300/80">{p.blocker}</span>} />
+        <Section title="🚩 Flagged" count={data.flagged.length} tone="red" empty="Nothing flagged.">
+          {data.flagged.map((p: any) => (
+            <Row key={p.id} p={p} sub={<span className={p.flag_auto ? 'text-amber-300/80' : 'text-red-300/90'}>{p.flag_auto ? '' : '⚑ '}{p.blocker}</span>} />
           ))}
         </Section>
+
+        {admin && data.notes.length > 0 && (
+          <Section title="💬 New notes from the VA" count={data.notes.length} tone="amber" empty="">
+            {data.notes.map((p: any) => <Row key={p.id} p={p} sub={<span className="text-zinc-400">{p.va_note || 'attachment added'}</span>} right={<span className="shrink-0 text-xs text-zinc-500">{ago(p.note_at)}</span>} />)}
+          </Section>
+        )}
 
         <Section title="Uploads" count={data.uploading.length + (data.counts.cleaned || 0)} tone="violet"
           extra={<span className={cx('text-xs', agentOk ? 'text-emerald-400' : 'text-amber-400')}>
@@ -65,12 +88,6 @@ export default function Dashboard() {
             </Link>
           ))}
           {data.uploading.length > 0 && data.counts.cleaned > 0 && <p className="px-3 pt-2 text-xs text-zinc-500">+{data.counts.cleaned} waiting in the queue</p>}
-        </Section>
-
-        <Section title="Missing items before review" count={data.missing.length} tone="amber" empty="Nothing missing.">
-          {data.missing.map((p: any) => (
-            <Row key={p.id} p={p} sub={<span className="text-amber-300/80">Needs: {p.needs.join(', ')}</span>} />
-          ))}
         </Section>
 
         <Section title={admin ? "VA's queue" : 'Your queue'} count={data.todo.length} tone="blue" empty="Queue is empty.">
@@ -106,7 +123,7 @@ function Section({ title, count, tone, extra, empty, children }: any) {
 
 const Row = ({ p, sub, right }: any) => (
   <Link href={`/products/${p.id}`} className="flex items-center justify-between gap-3 rounded-lg px-3 py-2 hover:bg-zinc-800/60">
-    <div className="min-w-0"><div className="truncate text-sm">{p.name}</div>{sub && <div className="truncate text-xs">{sub}</div>}</div>
+    <div className="min-w-0"><div className="truncate text-sm">{p.priority ? <span title="Priority">🔥 </span> : null}{p.name}</div>{sub && <div className="truncate text-xs">{sub}</div>}</div>
     {right}
   </Link>
 );

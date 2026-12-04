@@ -6,29 +6,18 @@ import { signedUrl } from './files';
 import type { User } from './users';
 
 export const STATUSES = [
-  { key: 'requested', label: 'Requested', owner: 'va', hint: 'Waiting for the VA to start downloading' },
-  { key: 'downloading', label: 'Downloading', owner: 'va', hint: 'VA is downloading the files' },
-  { key: 'cleaning', label: 'Cleaning', owner: 'va', hint: 'VA is removing watermarks and branding' },
-  { key: 'cleaned', label: 'Waiting to upload', owner: 'agent', hint: 'Queued for the upload agent on the PC' },
+  { key: 'requested', label: 'Pending', owner: 'va', hint: 'Waiting for the VA to start' },
+  { key: 'cleaning', label: 'Cleaning', owner: 'va', hint: 'VA is downloading and cleaning the files' },
+  { key: 'cleaned', label: 'Ready to upload', owner: 'agent', hint: 'Folder complete; the PC uploads it to Drive' },
   { key: 'uploading', label: 'Uploading', owner: 'agent', hint: 'The PC is uploading the folder to Google Drive' },
-  { key: 'uploaded', label: 'Missing items', owner: 'va', hint: 'Files are on Drive; something still missing before review' },
-  { key: 'review', label: 'Ready for review', owner: 'admin', hint: 'Everything is in place; waiting for your approval' },
+  { key: 'blocked', label: 'Flagged', owner: 'admin', hint: 'Needs a look: see the reason' },
+  { key: 'review', label: 'Ready to publish', owner: 'admin', hint: 'All checks passed; can be published' },
   { key: 'publishing', label: 'Publishing', owner: 'system', hint: 'Being published to the websites' },
   { key: 'published', label: 'Published', owner: '', hint: 'Live on the websites' },
-  { key: 'blocked', label: 'Blocked', owner: 'admin', hint: 'Stopped: see the reason' },
   { key: 'cancelled', label: 'Cancelled', owner: '', hint: 'Dropped' },
 ] as const;
 export type Status = (typeof STATUSES)[number]['key'];
 export const statusLabel = (s: string) => STATUSES.find((x) => x.key === s)?.label || s;
-
-// What the VA may do by hand.
-const VA_MOVES: Record<string, string[]> = {
-  requested: ['downloading', 'cleaning'],
-  downloading: ['requested', 'cleaning'],
-  cleaning: ['downloading', 'cleaned'],
-  cleaned: ['cleaning'],
-  uploaded: ['cleaning'],
-};
 
 // Windows and Drive safe folder name.
 export const safeName = (s: string) => String(s || '').replace(/[<>:"/\\|?*\u0000-\u001f]+/g, '-').replace(/\s+/g, ' ').replace(/[. ]+$/, '').trim().slice(0, 150);
@@ -51,6 +40,9 @@ export function view(p: any, u: User) {
   if (u.role !== 'admin') out.checks = out.checks.filter((c: any) => c.va);
   return out;
 }
+
+export const attachmentsOf = (productId: number) =>
+  q.all('SELECT id, file, name, mime, size, user, created_at FROM attachments WHERE product_id=? ORDER BY id', productId);
 
 export const localPath = (p: any) => `${getSetting('agent_root', 'D:\\Ops')}\\Cleaning\\${p.local_name || safeName(p.name)}`;
 
@@ -79,33 +71,64 @@ export function setStatus(id: number, to: Status, who: string, extra: Record<str
   const p = getProduct(id);
   const sets = { ...extra, status: to, updated_at: now() } as any;
   if (to === 'blocked' && p.status !== 'blocked') sets.prev_status = p.status;
-  if (to !== 'blocked') sets.blocker = extra.blocker ?? '';
+  if (to !== 'blocked') { sets.blocker = extra.blocker ?? ''; sets.flag_auto = 0; }
   if (to === 'published') sets.published_at = now();
+  if (to !== 'publishing') sets.publish_started = null;
   const keys = Object.keys(sets);
   q.run(`UPDATE products SET ${keys.map((k) => `${k}=?`).join(', ')} WHERE id=?`, ...keys.map((k) => sets[k]), id);
   if (p.status !== to) log(id, who, `${statusLabel(p.status)} → ${statusLabel(to)}${note ? `: ${note}` : ''}`);
+  else if (note) log(id, who, note);
   return getProduct(id);
 }
 
+// Flag by a person or a failure: stays flagged until someone resolves it.
 export function block(id: number, who: string, reason: string, tell: 'admin' | 'va' | null = 'admin') {
-  const p = setStatus(id, 'blocked', who, { blocker: reason }, reason);
-  if (tell) notify(tell, `⛔ Blocked: ${p.name}\n${reason}`, id);
+  const p = setStatus(id, 'blocked', who, { blocker: reason, flag_auto: 0 }, reason);
+  if (tell) notify(tell, `🚩 Flagged: ${p.name}\n${reason}`, id);
   return p;
 }
 
-// Moves between "missing items" and "ready for review" as checks pass or fail.
-export function evaluate(id: number, quiet = false) {
+const missingText = (p: any) => {
+  const m = checks(p).filter((c) => !c.ok).map((c) => c.label.toLowerCase());
+  return m.length ? `Missing: ${m.join(', ')}` : '';
+};
+
+// Once files are on Drive: "Ready to publish" when every check passes, otherwise flagged with what's missing.
+export function settle(id: number, who: string, extra: Record<string, any> = {}, note = '', quiet = false) {
+  if (Object.keys(extra).length) {
+    const k = Object.keys(extra);
+    q.run(`UPDATE products SET ${k.map((x) => `${x}=?`).join(', ')} WHERE id=?`, ...k.map((x) => extra[x]), id);
+  }
   const p = getProduct(id);
-  if (!['uploaded', 'review'].includes(p.status)) return p;
-  const ok = checks(p).every((c) => c.ok);
-  // Sent back by the admin: stays here until the VA says it's fixed.
-  if (ok && p.status === 'uploaded' && !p.fix_pending) {
-    const r = setStatus(id, 'review', 'system');
-    if (!quiet) notify('admin', `✅ Ready for review: ${p.name}`, id);
+  const miss = missingText(p);
+  if (!miss) {
+    const r = setStatus(id, 'review', who, {}, note);
+    if (!quiet && p.status !== 'review') notify('admin', `✅ Ready to publish: ${p.name}`, id);
     return r;
   }
-  if (!ok && p.status === 'review') return setStatus(id, 'uploaded', 'system');
-  return p;
+  return setStatus(id, 'blocked', who, { blocker: miss, flag_auto: 1 }, note);
+}
+
+// Re-checks products whose state depends on the checklist (after an edit, an image upload, an AI description…).
+export function evaluate(id: number, quiet = false) {
+  const p = getProduct(id);
+  const auto = p.status === 'review' || (p.status === 'blocked' && p.flag_auto);
+  if (!auto) return p;
+  const miss = missingText(p);
+  if (!miss && p.status === 'review') return p;
+  if (miss && p.status === 'blocked' && p.blocker === miss) return p;
+  return settle(id, 'system', {}, '', quiet);
+}
+
+// "Resolve" on a flag: back to where it was, or through the checks when files are already on Drive.
+export function resolve(id: number, who: string, note = '') {
+  const p = getProduct(id);
+  if (p.status !== 'blocked') throw new HttpError(400, 'Not flagged');
+  let to = p.prev_status || 'requested';
+  if (to === 'uploading') to = 'cleaned';
+  if (['review', 'publishing', 'blocked'].includes(to) || (p.drive_folder_id && !['requested', 'cleaning', 'cleaned'].includes(to)))
+    return settle(id, who, {}, note || 'flag resolved');
+  return setStatus(id, to as Status, who, {}, note || 'flag resolved');
 }
 
 export function createProduct(b: any, who: string) {
@@ -114,16 +137,17 @@ export function createProduct(b: any, who: string) {
   if (q.get('SELECT 1 FROM products WHERE lower(name)=lower(?)', name)) throw new HttpError(400, 'A product with this name already exists');
   const cat = normCategory(b.category);
   if (!category(cat)) throw new HttpError(400, 'Choose a category');
+  const prio = b.priority ? 1 : 0;
   const id = q.run(
     `INSERT INTO products(name, features_url, source_url, category, type, price, sale_price, size_gb, internal_link, meta_title, meta_desc,
-      sites, status, local_name, desc_status, admin_note, created_at, updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,'requested',?,?,?,?,?)`,
+      sites, status, local_name, desc_status, admin_note, priority, created_at, updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,'requested',?,?,?,?,?,?)`,
     name, String(b.features_url || '').trim(), String(b.source_url || '').trim(), cat, b.type === 'Product' ? 'Product' : 'Course',
     String(b.price ?? ''), String(b.sale_price ?? ''), String(b.size_gb ?? ''), String(b.internal_link || '') || internalLink(cat),
     name, `Download the ${name} today for 95% off the original price. Lifetime access and instant download for all ${b.type === 'Product' ? 'Product' : 'Course'} materials`,
-    ['memoja', 'plotos'].includes(b.sites) ? b.sites : 'both', safeName(name), b.features_url ? 'queued' : '', String(b.admin_note || ''), now(), now(),
+    ['memoja', 'plotos'].includes(b.sites) ? b.sites : 'both', safeName(name), b.features_url ? 'queued' : '', String(b.admin_note || ''), prio, now(), now(),
   ).id;
-  log(id, who, 'Requested');
-  notify('va', `🆕 New request: ${name}${b.source_url ? `\nSource: ${b.source_url}` : ''}`, id);
+  log(id, who, prio ? 'Product entry (priority)' : 'Product entry');
+  notify('va', `${prio ? '🔥 PRIORITY ' : '🆕 '}New product: ${name}${b.source_url ? `\nSource: ${b.source_url}` : ''}`, id);
   return id;
 }
 
@@ -144,6 +168,27 @@ export async function runDescribe(id: number) {
     q.run("UPDATE products SET desc_status='failed', desc_error=? WHERE id=?", String(e.message).slice(0, 500), id);
     log(id, 'system', `Description failed: ${e.message}`);
   }
+}
+
+// Publish queue: approved products wait in "Publishing"; one at a time goes to n8n (bulk publish stays gentle on the sites).
+export function pumpPublish() {
+  const running = q.get("SELECT id FROM products WHERE status='publishing' AND publish_started IS NOT NULL");
+  if (running) return;
+  const next = q.get("SELECT id FROM products WHERE status='publishing' AND publish_started IS NULL ORDER BY priority DESC, updated_at LIMIT 1");
+  if (!next) return;
+  q.run('UPDATE products SET publish_started=? WHERE id=?', now(), next.id);
+  runPublish(next.id);
+}
+
+export function queuePublish(id: number, who: string, sites?: string) {
+  const p = getProduct(id);
+  if (p.status !== 'review') throw new HttpError(400, `${p.name}: only products that are ready to publish can be published`);
+  if (sites) {
+    if (!['both', 'memoja', 'plotos'].includes(sites)) throw new HttpError(400, 'Sites: both, memoja or plotos');
+    q.run('UPDATE products SET sites=? WHERE id=?', sites, id);
+  }
+  setStatus(id, 'publishing', who, {}, `approved for ${sites || p.sites}`);
+  pumpPublish();
 }
 
 // Publishes to the chosen sites through n8n (media upload + EDD Google Sheet Sync plugin on each site).
@@ -168,7 +213,7 @@ export async function runPublish(id: number) {
   } catch (e: any) {
     // A gateway timeout means n8n is most likely still working: wait for its callback (the worker blocks it after 20 min).
     if (/\b(502|504)\b|timed? ?out|abort/i.test(e.message)) log(id, 'system', 'Publishing is taking a while; waiting for n8n');
-    else block(id, 'system', `Publishing failed: ${e.message}`);
+    else { block(id, 'system', `Publishing failed: ${e.message}`); pumpPublish(); }
   }
 }
 
@@ -190,16 +235,18 @@ export function applyPublishResult(id: number, r: any) {
   if (failed.length) {
     q.run(`UPDATE products SET ${Object.keys(extra).map((k) => `${k}=?`).join(', ')} WHERE id=?`, ...Object.values(extra), id);
     block(id, 'system', `Publishing failed on ${failed.join(' and ')}: ${problems.join(' | ')}`);
+    pumpPublish();
     return;
   }
   setStatus(id, 'published', 'system', { ...extra, blocker: '' }, problems.length ? `with warnings: ${problems.join(' | ')}` : '');
+  pumpPublish();
   notify('admin', `🚀 Published: ${p.name}${problems.length ? `\n⚠️ ${problems.join('\n')}` : ''}`, id);
 }
 
 // Finds product folders on Google Drive (also ones uploaded by hand) and marks those products uploaded.
 export async function scanDrive() {
   // Only products without a known Drive folder (a product sent back for re-cleaning keeps its folder and status).
-  const waiting = q.all("SELECT * FROM products WHERE drive_folder_id='' AND status IN ('requested','downloading','cleaning','cleaned','uploaded','review','blocked')");
+  const waiting = q.all("SELECT * FROM products WHERE drive_folder_id='' AND status IN ('requested','cleaning','cleaned','review','blocked')");
   if (!waiting.length) return 0;
   const cats = [...new Set(waiting.map((p) => normCategory(p.category)))].map((s) => category(s)).filter(Boolean) as any[];
   const r = await bridge('scan', { folders: cats.map((c) => ({ slug: c.slug, folderId: c.folder })) }, 300000);
@@ -210,7 +257,7 @@ export async function scanDrive() {
     const f = found.find((x) => (norm(x.name) === norm(p.local_name || p.name) || norm(x.name) === norm(p.name)));
     if (!f) continue;
     const extra = { drive_folder_id: f.id, drive_url: `https://drive.google.com/drive/folders/${f.id}` };
-    if (['requested', 'downloading', 'cleaning', 'cleaned'].includes(p.status)) setStatus(p.id, 'uploaded', 'drive scan', extra, 'folder found on Google Drive');
+    if (['requested', 'cleaning', 'cleaned'].includes(p.status)) { settle(p.id, 'drive scan', extra, 'folder found on Google Drive'); n++; continue; }
     else { q.run('UPDATE products SET drive_folder_id=?, drive_url=?, updated_at=? WHERE id=?', f.id, extra.drive_url, now(), p.id); log(p.id, 'drive scan', 'Folder found on Google Drive'); }
     evaluate(p.id);
     n++;
@@ -256,9 +303,9 @@ export async function importSheets(who: string) {
       let status = 'requested', blocker = '', prev: string | null = null;
       if (as === 'published' || vs === 'published') status = 'published';
       else if (vs.startsWith('checked but still has wm')) { status = 'blocked'; blocker = 'Still has watermark (from old sheet)'; prev = 'cleaning'; }
-      else if (vs.startsWith('password needed')) { status = 'blocked'; blocker = 'Password needed (from old sheet)'; prev = 'downloading'; }
-      else if (vs.startsWith('clean') || vs.startsWith('in progress')) status = fid ? 'uploaded' : 'cleaning';
-      else if (fid) status = 'uploaded';
+      else if (vs.startsWith('password needed')) { status = 'blocked'; blocker = 'Password needed (from old sheet)'; prev = 'cleaning'; }
+      else if (vs.startsWith('clean') || vs.startsWith('in progress')) status = fid ? 'review' : 'cleaning';
+      else if (fid) status = 'review';
       const desc = String(a['Product Description'] || '');
       q.run(
         `INSERT INTO products(name, features_url, source_url, category, type, price, sale_price, size_gb, internal_link, description, meta_title, meta_desc,
@@ -276,7 +323,7 @@ export async function importSheets(who: string) {
     }
   });
   // Imported products already on Drive may be ready for review (no notifications for these).
-  for (const p of q.all("SELECT id FROM products WHERE status='uploaded'")) evaluate(p.id, true);
+  for (const p of q.all("SELECT id FROM products WHERE status='review'")) evaluate(p.id, true);
   log(null, who, `Imported ${added} products from Google Sheets (${skipped} already here or empty)`);
   return { added, skipped };
 }

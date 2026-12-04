@@ -18,7 +18,7 @@ export default function Shell({ children }: { children: React.ReactNode }) {
   const NAV: [string, string][] = [
     ['/', 'Dashboard'],
     ['/products', 'Products'],
-    ...(admin ? ([['/products/new', 'New request'], ['/settings', 'Settings']] as [string, string][]) : []),
+    ...(admin ? ([['/products/new', 'Product Entry'], ['/settings', 'Settings']] as [string, string][]) : []),
   ];
   const active = (href: string) => (href === '/' ? p === '/' : href === '/products' ? p === '/products' || /^\/products\/\d/.test(p) : p.startsWith(href));
   const logout = async () => { await api('/api/login', { method: 'DELETE' }); location.href = '/login'; };

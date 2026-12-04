@@ -14,7 +14,7 @@ export const POST = handle(async (req) => {
   if (!b.busy) {
     // A stale "uploading" (agent restarted mid-upload) is resumed first; rclone skips files already on Drive.
     const p = q.get("SELECT * FROM products WHERE status='uploading' AND (up_beat IS NULL OR up_beat < ?) ORDER BY up_beat LIMIT 1", now() - 3 * 60000)
-      || q.get("SELECT * FROM products WHERE status='cleaned' ORDER BY updated_at LIMIT 1");
+      || q.get("SELECT * FROM products WHERE status='cleaned' ORDER BY priority DESC, updated_at LIMIT 1");
     if (p) {
       const c = category(p.category);
       if (!c) setStatus(p.id, 'blocked', 'agent', { blocker: `Unknown category "${p.category}"` });

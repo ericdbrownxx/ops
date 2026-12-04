@@ -1,5 +1,5 @@
 import { q, now, getSetting, setSetting } from './db';
-import { runDescribe, scanDrive, mirror, block, notify } from './pipeline';
+import { runDescribe, scanDrive, mirror, block, notify, evaluate, pumpPublish } from './pipeline';
 
 const g = globalThis as any;
 let busy = false;
@@ -23,9 +23,15 @@ async function tick() {
         await mirror().catch((e) => setSetting('last_mirror_error', e.message));
       }
     }
-    // Publishing interrupted by a restart.
-    for (const p of q.all("SELECT id FROM products WHERE status='publishing' AND updated_at < ?", now() - 20 * 60000))
-      block(p.id, 'system', 'Publishing was interrupted (app restarted?). Check the sites, then approve again.');
+    // After the v2 status change: write what each automatically flagged product is missing.
+    if (getSetting('reevaluate') === '1') {
+      setSetting('reevaluate', '0');
+      for (const p of q.all("SELECT id FROM products WHERE status IN ('review','blocked') AND (status='review' OR flag_auto=1)")) evaluate(p.id, true);
+    }
+    // A publish that never reported back (n8n error, app restarted): flag it and move the queue on.
+    for (const p of q.all("SELECT id FROM products WHERE status='publishing' AND publish_started < ?", now() - 20 * 60000))
+      block(p.id, 'system', 'Publishing did not report back within 20 minutes. Check the sites before publishing again.');
+    pumpPublish();
     // Upload agent silent while uploads are waiting: tell the admin once an hour.
     const seen = Number(getSetting('agent_seen', '0'));
     const waiting = q.get("SELECT COUNT(*) n FROM products WHERE status IN ('cleaned','uploading')").n;

@@ -37,8 +37,36 @@ export function db() {
   const d = new DatabaseSync(path.join(dataDir(), 'ops.db'));
   d.exec('PRAGMA journal_mode=WAL; PRAGMA busy_timeout=5000;');
   d.exec(SCHEMA);
+  migrate(d);
   g.__opsDb = d;
   return d;
+}
+
+// v2: statuses Pending / Cleaning / Ready to upload / Uploading / Flagged / Ready to publish.
+// "downloading" folds into cleaning; "uploaded" (missing items) becomes an automatic flag.
+function migrate(d: any) {
+  const cols = new Set(d.prepare('PRAGMA table_info(products)').all().map((c: any) => c.name));
+  const add = (c: string, def: string) => { if (!cols.has(c)) d.exec(`ALTER TABLE products ADD COLUMN ${c} ${def}`); };
+  add('flag_auto', 'INTEGER DEFAULT 0');      // 1 = flagged by the checks (clears by itself), 0 = flagged by a person
+  add('priority', 'INTEGER DEFAULT 0');
+  add('note_unseen', 'INTEGER DEFAULT 0');    // VA note / attachment the admin hasn't opened yet
+  add('note_at', 'INTEGER');
+  add('publish_started', 'INTEGER');          // set when the publish queue hands it to n8n
+  d.exec(`CREATE TABLE IF NOT EXISTS attachments(
+    id INTEGER PRIMARY KEY, product_id INTEGER, file TEXT, name TEXT, mime TEXT, size INTEGER, user TEXT, created_at INTEGER);
+    CREATE INDEX IF NOT EXISTS attachments_p ON attachments(product_id);`);
+  const v = d.prepare("SELECT value FROM settings WHERE key='schema_v'").get()?.value;
+  if (v !== '2') {
+    d.exec(`UPDATE products SET status='cleaning' WHERE status='downloading';
+      UPDATE products SET prev_status='cleaning' WHERE prev_status='downloading';
+      UPDATE products SET status='blocked', flag_auto=1, prev_status='review', blocker='Missing items' WHERE status='uploaded';
+      UPDATE products SET prev_status='review' WHERE prev_status='uploaded';
+      UPDATE products SET status='blocked', flag_auto=0, prev_status='review', blocker='Sent back: ' || admin_note WHERE fix_pending=1 AND status IN ('blocked','review');
+      UPDATE products SET fix_pending=0;
+      UPDATE products SET publish_started=CAST(strftime('%s','now') AS INTEGER)*1000 WHERE status='publishing';
+      INSERT INTO settings(key,value) VALUES('schema_v','2') ON CONFLICT(key) DO UPDATE SET value='2';`);
+    d.exec("INSERT INTO settings(key,value) VALUES('reevaluate','1') ON CONFLICT(key) DO UPDATE SET value='1'");
+  }
 }
 
 const clean = (v: any) => (v === undefined ? null : typeof v === 'boolean' ? (v ? 1 : 0) : v);
