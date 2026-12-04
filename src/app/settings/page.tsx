@@ -60,7 +60,7 @@ function Agent({ data, post, reload }: any) {
         <div><Label>Working folder on the PC</Label>
           <div className="flex gap-2"><Input value={root} onChange={(e: any) => setRoot(e.target.value)} />
             <Btn onClick={async () => { try { await api('/api/settings', { method: 'PUT', body: { agent_root: root } }); toast('Saved'); reload(); } catch (e) { toastErr(e); } }}>Save</Btn></div>
-          <p className="mt-1 text-xs text-zinc-500">Products are cleaned in <code>{data.agent_root}\Cleaning\&lt;name&gt;</code> and moved to <code>{data.agent_root}\Uploaded\&lt;name&gt;</code> after upload.</p></div>
+          <p className="mt-1 text-xs text-zinc-500">Products are cleaned in <code>{data.agent_root}\Clean\&lt;name&gt;</code> and moved to <code>{data.agent_root}\Uploaded\&lt;name&gt;</code> after upload.</p></div>
         <div className="flex flex-wrap items-center gap-2">
           <Btn onClick={async () => { if (data.agent_key_created && !confirm('Create a new agent key? The PC agent stops working until you put the new key in its agent.json.')) return; const r = await post({ action: 'agent_key' }); if (r) setKey(r.key); }}>
             {data.agent_key_created ? 'Create new agent key' : 'Create agent key'}</Btn>

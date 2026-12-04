@@ -52,6 +52,14 @@ function migrate(d: any) {
   add('note_unseen', 'INTEGER DEFAULT 0');    // VA note / attachment the admin hasn't opened yet
   add('note_at', 'INTEGER');
   add('publish_started', 'INTEGER');          // set when the publish queue hands it to n8n
+  add('cancel_note', "TEXT DEFAULT ''");      // why it was cancelled (kept for future reference)
+  const ucols = new Set(d.prepare('PRAGMA table_info(users)').all().map((c: any) => c.name));
+  if (!ucols.has('chat_seen')) d.exec('ALTER TABLE users ADD COLUMN chat_seen INTEGER DEFAULT 0');
+  d.exec(`CREATE TABLE IF NOT EXISTS messages(
+    id INTEGER PRIMARY KEY, user TEXT, name TEXT, text TEXT, product_id INTEGER,
+    file TEXT DEFAULT '', file_name TEXT DEFAULT '', mime TEXT DEFAULT '', created_at INTEGER);`);
+  // The working folder moved from D:\Ops to D:\!OPS (sorts first on the disk).
+  d.prepare("UPDATE settings SET value=? WHERE key='agent_root' AND lower(value) IN ('d:\\ops', 'd:ops')").run('D:\\!OPS');
   d.exec(`CREATE TABLE IF NOT EXISTS attachments(
     id INTEGER PRIMARY KEY, product_id INTEGER, file TEXT, name TEXT, mime TEXT, size INTEGER, user TEXT, created_at INTEGER);
     CREATE INDEX IF NOT EXISTS attachments_p ON attachments(product_id);`);

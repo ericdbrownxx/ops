@@ -44,7 +44,7 @@ export function view(p: any, u: User) {
 export const attachmentsOf = (productId: number) =>
   q.all('SELECT id, file, name, mime, size, user, created_at FROM attachments WHERE product_id=? ORDER BY id', productId);
 
-export const localPath = (p: any) => `${getSetting('agent_root', 'D:\\Ops')}\\Cleaning\\${p.local_name || safeName(p.name)}`;
+export const localPath = (p: any) => `${getSetting('agent_root', 'D:\\!OPS')}\\Clean\\${p.local_name || safeName(p.name)}`;
 
 // Everything that must be true before a product can be approved.
 export function checks(p: any) {

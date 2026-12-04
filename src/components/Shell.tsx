@@ -12,12 +12,24 @@ export default function Shell({ children }: { children: React.ReactNode }) {
   const p = usePathname();
   const [meData, setMe] = useState<Me | null>(null);
   const bare = p === '/login' || p === '/setup';
+  const [unread, setUnread] = useState(0);
   useEffect(() => { if (!bare) api('/api/me').then(setMe).catch(() => {}); }, [bare]);
+  // Unread chat messages: checked every 20 s; cleared when the chat page has loaded them.
+  useEffect(() => {
+    if (bare) return;
+    const check = () => api('/api/chat/unread').then((r) => setUnread(r.unread)).catch(() => {});
+    const read = () => setUnread(0);
+    check();
+    const t = setInterval(check, 20000);
+    window.addEventListener('chat-read', read);
+    return () => { clearInterval(t); window.removeEventListener('chat-read', read); };
+  }, [bare]);
   if (bare) return <>{children}<Toaster /></>;
   const admin = meData?.user.role === 'admin';
   const NAV: [string, string][] = [
     ['/', 'Dashboard'],
     ['/products', 'Products'],
+    ['/chat', 'Chat'],
     ...(admin ? ([['/products/new', 'Product Entry'], ['/settings', 'Settings']] as [string, string][]) : []),
   ];
   const active = (href: string) => (href === '/' ? p === '/' : href === '/products' ? p === '/products' || /^\/products\/\d/.test(p) : p.startsWith(href));
@@ -35,6 +47,7 @@ export default function Shell({ children }: { children: React.ReactNode }) {
             {NAV.map(([href, label]) => (
               <Link key={href} href={href} className={cx('flex items-center rounded-lg px-3 py-2 text-sm', active(href) ? 'bg-zinc-800 text-white' : 'text-zinc-400 hover:bg-zinc-900 hover:text-zinc-100')}>
                 {label}
+                {href === '/chat' && unread > 0 && p !== '/chat' && <span className="ml-auto rounded-full bg-violet-500 px-1.5 text-xs text-white">{unread}</span>}
               </Link>
             ))}
           </nav>
@@ -47,6 +60,7 @@ export default function Shell({ children }: { children: React.ReactNode }) {
           {NAV.map(([href, label]) => (
             <Link key={href} href={href} className={cx('whitespace-nowrap rounded-lg px-3 py-1.5 text-sm', active(href) ? 'bg-zinc-800 text-white' : 'text-zinc-400')}>
               {label}
+              {href === '/chat' && unread > 0 && p !== '/chat' && <span className="ml-1 rounded-full bg-violet-500 px-1.5 text-xs text-white">{unread}</span>}
             </Link>
           ))}
           <button onClick={logout} className="ml-auto whitespace-nowrap px-2 text-sm text-zinc-500">Log out</button>

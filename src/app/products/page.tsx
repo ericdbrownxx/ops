@@ -2,6 +2,7 @@
 import { useEffect, useState } from 'react';
 import Link from 'next/link';
 import { useMe } from '@/components/Shell';
+import { targets, changeStatus, askReason, BULK, TARGET_LABEL } from '@/components/status';
 import { Card, PageHeader, Input, Loading, Empty, StatusBadge, Btn, useLoad, ago, cx, api, toast, toastErr, STATUS_LABEL } from '@/components/ui';
 
 const TABS: [string, string][] = [
@@ -11,8 +12,6 @@ const TABS: [string, string][] = [
   ['publishing', STATUS_LABEL.publishing], ['published', STATUS_LABEL.published], ['cancelled', STATUS_LABEL.cancelled], ['', 'All'],
 ];
 const ACTIVE = 'requested,cleaning,cleaned,uploading,blocked,review,publishing';
-// Statuses that can be set from the list (the server checks each move).
-const TARGETS = ['requested', 'cleaning', 'cleaned'];
 
 export default function Products() {
   const me = useMe();
@@ -32,16 +31,24 @@ export default function Products() {
   const selected = products.filter((p) => sel.includes(p.id));
   const readySel = selected.filter((p) => p.status === 'review');
 
+  // Any status from the dropdowns; flag / cancel ask for the reason once (also for several products).
   const move = async (ids: number[], to: string) => {
     if (!to || !ids.length) return;
+    const list = products.filter((p) => ids.includes(p.id));
+    let reason: string | undefined;
+    if (to !== 'publishing') {
+      const r = askReason(to, list.length === 1 ? `"${list[0].name}"` : `${list.length} products`);
+      if (r === null) return;
+      reason = r;
+    } else reason = '';
     setBusy(true);
     let ok = 0; const errs: string[] = [];
-    for (const id of ids) {
-      try { await api(`/api/products/${id}`, { method: 'POST', body: { action: 'move', to } as any }); ok++; }
-      catch (e: any) { errs.push(`${products.find((p) => p.id === id)?.name || id}: ${e.message}`); }
+    for (const p of list) {
+      try { if (await changeStatus(p, to, reason ?? '')) ok++; }
+      catch (e: any) { errs.push(`${p.name}: ${e.message}`); }
     }
     setBusy(false); setSel([]); reload();
-    if (ok) toast(`${ok} moved to ${STATUS_LABEL[to] || to}`);
+    if (ok) toast(to === 'publishing' ? `${ok} queued for publishing` : `${ok} moved to ${STATUS_LABEL[to] || to}`);
     if (errs.length) toastErr(errs.slice(0, 3).join(' · ') + (errs.length > 3 ? ` (+${errs.length - 3} more)` : ''));
   };
   const publish = async (ids: number[]) => {
@@ -86,7 +93,7 @@ export default function Products() {
           <select disabled={busy} defaultValue="" onChange={(e) => { const v = e.target.value; e.target.value = ''; move(sel, v); }}
             className="rounded-md border border-zinc-700 bg-zinc-950 px-2 py-1">
             <option value="" disabled>Move to…</option>
-            {TARGETS.map((t) => <option key={t} value={t}>{STATUS_LABEL[t]}</option>)}
+            {BULK(admin).map((t) => <option key={t} value={t}>{TARGET_LABEL[t]}</option>)}
           </select>
           {admin && readySel.length > 0 && <Btn size="sm" variant="primary" disabled={busy} onClick={() => publish(readySel.map((p) => p.id))}>Publish {readySel.length} ready</Btn>}
           <button onClick={() => setSel([])} className="text-zinc-400 hover:text-white">Clear</button>
@@ -115,16 +122,17 @@ export default function Products() {
                       </div>
                       {p.status === 'blocked' && <div className={cx('truncate text-xs', p.flag_auto ? 'text-amber-300/80' : 'text-red-300/90')}>{p.flag_auto ? '' : '⚑ '}{p.blocker}</div>}
                       {p.status === 'review' && <div className="text-xs text-emerald-300/80">✓ All checks passed</div>}
+                      {p.status === 'cancelled' && p.cancel_note && <div className="truncate text-xs text-zinc-500">✖ {p.cancel_note}</div>}
                     </td>
                     <td className="whitespace-nowrap px-4 py-2.5 text-zinc-400">{p.category} · {p.type}</td>
                     <td className="whitespace-nowrap px-4 py-2.5">
                       <div className="flex items-center gap-2">
                         <StatusBadge s={p.status} />
-                        {!['uploading', 'publishing'].includes(p.status) && (
+                        {targets(p, admin).length > 0 && (
                           <select disabled={busy} value="" onChange={(e) => move([p.id], e.target.value)} title="Change status"
                             className="w-6 cursor-pointer appearance-none rounded border border-zinc-800 bg-zinc-950 text-center text-xs text-zinc-400 hover:border-zinc-600">
                             <option value="">▾</option>
-                            {TARGETS.filter((t) => t !== p.status).map((t) => <option key={t} value={t}>{STATUS_LABEL[t]}</option>)}
+                            {targets(p, admin).map((t) => <option key={t} value={t}>{TARGET_LABEL[t]}</option>)}
                           </select>
                         )}
                       </div>

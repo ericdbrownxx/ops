@@ -82,6 +82,13 @@ export const POST = handle(async (req, { params }) => {
       const to = String(b.to);
       if (to === p.status) break;
       if (to === 'blocked') throw new HttpError(400, 'Use "Flag" and write the reason');
+      if (to === 'review') { // admin: run the checks; it lands on Ready to publish only if they all pass
+        need();
+        if (!p.drive_folder_id) throw new HttpError(400, 'Files are not on Google Drive yet');
+        const r = settle(id, u.username, {}, 'checks run');
+        if (r.status !== 'review') throw new HttpError(400, `Not ready: ${r.blocker}`);
+        break;
+      }
       if (admin ? !ADMIN_TARGETS.includes(to) || ['publishing', 'uploading'].includes(p.status) : !VA_MOVES[p.status]?.includes(to))
         throw new HttpError(400, `Can't move from ${statusLabel(p.status)} to ${statusLabel(to)}`);
       const extra: any = {};
@@ -143,8 +150,15 @@ export const POST = handle(async (req, { params }) => {
       log(id, u.username, b.on ? 'Marked as priority' : 'Priority removed');
       if (b.on) notify('va', `🔥 Priority: ${p.name}`, id);
       break;
-    case 'cancel': need(); setStatus(id, 'cancelled', u.username, {}, String(b.note || '')); break;
-    case 'restore': need(); setStatus(id, 'requested', u.username); break;
+    case 'cancel': { // not worth adding (too many watermarks, broken files…): the reason is kept for future reference
+      const note = String(b.note || '').trim();
+      if (!note) throw new HttpError(400, 'Write why it is cancelled');
+      if (['publishing', 'published', 'uploading', 'cancelled'].includes(p.status)) throw new HttpError(400, `Can't cancel while ${statusLabel(p.status).toLowerCase()}`);
+      setStatus(id, 'cancelled', u.username, { cancel_note: note }, note);
+      notify(admin ? 'va' : 'admin', `✖️ Cancelled: ${p.name}\n${note}`, id);
+      break;
+    }
+    case 'restore': need(); setStatus(id, 'requested', u.username, {}, 'restored'); break;
     case 'reopen': // published → publish again
       need();
       if (!p.drive_folder_id) throw new HttpError(400, 'No Drive folder');

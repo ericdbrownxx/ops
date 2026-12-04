@@ -25,5 +25,5 @@ export const POST = handle(async (req) => {
       }
     }
   }
-  return json({ root: getSetting('agent_root', 'D:\Ops'), folders: [], job });
+  return json({ root: getSetting('agent_root', 'D:\\!OPS'), folders: [], job });
 });

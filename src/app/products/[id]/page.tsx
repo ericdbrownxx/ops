@@ -3,6 +3,7 @@ import { use, useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useMe } from '@/components/Shell';
+import { targets, changeStatus, TARGET_LABEL } from '@/components/status';
 import {
   api, Btn, Card, Input, Label, Loading, Select, Textarea, StatusBadge, Badge, toast, toastErr, useLoad, fmtBytes, ago, dur, Bar, cx,
 } from '@/components/ui';
@@ -72,7 +73,7 @@ export default function ProductPage({ params }: { params: Promise<{ id: string }
           {admin ? <AdminDetails p={p} save={save} act={act} cats={me.categories} /> : <VaDetails p={p} save={save} />}
         </div>
         <div className="space-y-4">
-          <StatusPanel p={p} admin={admin} act={act} />
+          <StatusPanel p={p} admin={admin} act={act} reload={reload} />
           <Notes p={p} admin={admin} save={save} attachments={data.attachments || []} reload={reload} />
           <Info p={p} admin={admin} act={act} />
           <Card className="p-4">
@@ -142,7 +143,8 @@ function NextStep({ p, admin, act }: any) {
       body = <p className="text-sm text-emerald-300/90">Live. {admin && p.publish_note ? <span className="text-amber-300">Warnings: {p.publish_note}</span> : null}</p>;
       break;
     case 'cancelled':
-      body = <p className="text-sm text-zinc-400">Cancelled.{admin && <> <button className="underline" onClick={() => act({ action: 'restore' })}>Restore</button></>}</p>;
+      body = <><p className="text-sm text-zinc-400">Cancelled.{admin && <> <button className="underline" onClick={() => act({ action: 'restore' })}>Restore</button></>}</p>
+        {p.cancel_note && <p className="mt-2 whitespace-pre-wrap rounded-lg border border-zinc-800 bg-zinc-950 px-3 py-2 text-sm text-zinc-300"><span className="text-zinc-500">Why: </span>{p.cancel_note}</p>}</>;
       break;
     case 'blocked':
       body = <p className="text-sm text-zinc-400">See the flag above.</p>;
@@ -156,27 +158,25 @@ function NextStep({ p, admin, act }: any) {
   );
 }
 
-// Sidebar: change the status by hand, or flag the product for the admin (or the VA) to look at.
-const MOVES: Record<string, Record<string, string[]>> = {
-  va: { requested: ['cleaning'], cleaning: ['requested', 'cleaned'], cleaned: ['cleaning'], blocked: ['cleaning'] },
-  admin: { requested: ['cleaning', 'cleaned'], cleaning: ['requested', 'cleaned'], cleaned: ['requested', 'cleaning'], blocked: ['requested', 'cleaning', 'cleaned'], review: ['cleaning'] },
-};
-const LABEL: Record<string, string> = { requested: 'Pending', cleaning: 'Cleaning', cleaned: 'Ready to upload' };
-
-function StatusPanel({ p, admin, act }: any) {
+// Sidebar: change the status by hand (any status the role may set), or flag it with a reason.
+function StatusPanel({ p, admin, act, reload }: any) {
   const [flag, setFlag] = useState(false);
   const [reason, setReason] = useState('');
-  const moves = MOVES[admin ? 'admin' : 'va'][p.status] || [];
-  const canFlag = !['published', 'cancelled', 'publishing', 'uploading', 'blocked'].includes(p.status);
-  if (!moves.length && !canFlag) return null;
+  const opts = targets(p, admin).filter((t) => t !== 'blocked');
+  const canFlag = targets(p, admin).includes('blocked');
+  if (!opts.length && !canFlag) return null;
+  const pick = async (to: string) => {
+    try { if (await changeStatus(p, to)) { toast(to === 'publishing' ? 'Publishing…' : `Moved to ${TARGET_LABEL[to].replace(/[…🚩✖🚀]/gu, '').trim()}`); reload(); } }
+    catch (e) { toastErr(e); }
+  };
   return (
     <Card className="space-y-3 p-4">
       <h2 className="text-sm font-medium">Status</h2>
       <div className="flex items-center gap-2"><StatusBadge s={p.status} /></div>
-      {moves.length > 0 && (
-        <Select value="" onChange={(e: any) => e.target.value && act({ action: 'move', to: e.target.value }, `Moved to ${LABEL[e.target.value]}`)}>
+      {opts.length > 0 && (
+        <Select value="" onChange={(e: any) => e.target.value && pick(e.target.value)}>
           <option value="">Change status to…</option>
-          {moves.map((m) => <option key={m} value={m}>{LABEL[m]}</option>)}
+          {opts.map((m) => <option key={m} value={m}>{TARGET_LABEL[m]}</option>)}
         </Select>
       )}
       {canFlag && (flag ? (
@@ -366,7 +366,6 @@ function AdminDetails({ p, save, act, cats }: any) {
           : <Textarea rows={16} className="font-mono text-xs" value={f.description} onChange={set('description')} />}
       </div>
       <div className="flex flex-wrap gap-2 border-t border-zinc-800 pt-3">
-        {!['published', 'cancelled'].includes(p.status) && <Btn size="sm" variant="ghost" onClick={() => act({ action: 'cancel' }, 'Cancelled')}>Cancel request</Btn>}
         {p.status !== 'published' && <Btn size="sm" variant="ghost" onClick={() => confirm('Mark as published without publishing? Use this only if it is already on the sites.') && act({ action: 'mark_published' })}>Mark as published</Btn>}
         <Btn size="sm" variant="danger" onClick={() => confirm(`Delete "${p.name}" from the dashboard? Nothing is removed from Drive or the sites.`) && act({ action: 'delete' })}>Delete</Btn>
       </div>

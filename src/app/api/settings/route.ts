@@ -9,7 +9,7 @@ export const GET = handle(async (req) => {
   const n = (k: string) => Number(getSetting(k, '0')) || null;
   return json({
     bridge_url: getSetting('bridge_url', DEFAULT_BRIDGE), bridge_key: bridgeKey(), bridge_ok: getSetting('bridge_ok') === '1',
-    agent_root: getSetting('agent_root', 'D:\\Ops'), agent_seen: n('agent_seen'), agent_key_created: n('agent_key_created'),
+    agent_root: getSetting('agent_root', 'D:\\!OPS'), agent_seen: n('agent_seen'), agent_key_created: n('agent_key_created'),
     agent_version: getSetting('agent_version'), agent_host: getSetting('agent_host'),
     mirror_on: getSetting('mirror_on', '1') === '1',
     last_scan: n('last_scan'), last_scan_error: getSetting('last_scan_error'), last_mirror: n('last_mirror'), last_mirror_error: getSetting('last_mirror_error'),

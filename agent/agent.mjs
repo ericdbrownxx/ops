@@ -94,7 +94,7 @@ async function upload(root, job) {
   const fail = (error) => { log(`  FAILED: ${error}`); return call('/api/agent/done', { id: job.id, ok: false, error }); };
   log(`Upload: ${job.name}`);
   // The VA names the folder; accept small differences in capitals / punctuation.
-  const base = path.join(root, 'Cleaning');
+  const base = path.join(root, 'Clean');
   let local = path.join(base, job.localName);
   if (!fs.existsSync(local) && fs.existsSync(base)) {
     const hit = fs.readdirSync(base, { withFileTypes: true }).find((e) => e.isDirectory() && (norm(e.name) === norm(job.localName) || norm(e.name) === norm(job.name)));
@@ -167,7 +167,7 @@ function moveLater(root, name) {
 function movePending(root) {
   const left = [];
   for (const name of pending()) {
-    const from = path.join(root, 'Cleaning', name);
+    const from = path.join(root, 'Clean', name);
     if (!fs.existsSync(from)) continue;
     try {
       fs.mkdirSync(path.join(root, 'Uploaded'), { recursive: true });
